@@ -18,7 +18,13 @@ export function Table({ className, scrollable = true, ...props }: TableProps) {
   );
 
   if (!scrollable) return table;
-  return <div className="w-full overflow-x-auto">{table}</div>;
+  /* relative, not only overflow-x-auto. Visually-hidden labels in the cells
+     (sr-only, position: absolute) are positioned against the nearest
+     positioned ancestor; with none, that was the page itself, overflow did not
+     clip them, and in Arabic (RTL) they stretched the document sideways — on a
+     360px phone the whole app, header and Add button included, slid off
+     screen while the table itself scrolled correctly. */
+  return <div className="relative w-full overflow-x-auto">{table}</div>;
 }
 
 export function TableHead({ className, ...props }: HTMLAttributes<HTMLTableSectionElement>) {

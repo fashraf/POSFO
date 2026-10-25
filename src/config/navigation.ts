@@ -23,6 +23,7 @@ import {
 import type { TranslationKey } from '@/i18n';
 import type { PermissionKey, PermissionModule } from '@/types/permissions';
 import { ROUTES } from '@/routes/paths';
+import { APP_NAV_IDS, isMobileApp } from '@/lib/appMode';
 
 export interface NavItem {
   id: string;
@@ -135,11 +136,15 @@ export const NAV_ITEMS: NavItem[] = NAVIGATION.flatMap((section) => section.item
  */
 export function visibleNavigation(permissions: PermissionKey[]): NavSection[] {
   const held = new Set(permissions);
+  /* Inside the mobile app only order taking and billing are offered (lib/appMode). */
+  const inApp = isMobileApp();
 
   return NAVIGATION.map((section) => ({
     ...section,
-    items: section.items.filter((item) =>
-      held.has(item.permission ?? (`${item.module}.view` as PermissionKey)),
+    items: section.items.filter(
+      (item) =>
+        held.has(item.permission ?? (`${item.module}.view` as PermissionKey)) &&
+        (!inApp || APP_NAV_IDS.has(item.id)),
     ),
   })).filter((section) => section.items.length > 0);
 }

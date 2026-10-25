@@ -1,0 +1,327 @@
+import { useMemo, useState, type ReactNode } from 'react';
+import { useDevice } from '../state/store';
+import { OrderRefused, type DeviceOrder, type PayMethod } from '../state/service';
+import { Money, Sheet, Stepper } from '../components/ui';
+
+const METHODS: PayMethod[] = ['cash', 'card', 'both'];
+
+/** Quantities, the breakdown, and payment. */
+export default function Review({ onBack, onPlaced }: { onBack: () => void; onPlaced: (order: DeviceOrder) => void }) {
+  const { t, lang, lines, setQty, clear, totals, discount, placeOrder, confirmPayment, reloadCatalog } = useDevice();
+
+  const [method, setMethod] = useState<PayMethod>('cash');
+  const [cashIn, setCashIn] = useState('');
+  const [cardIn, setCardIn] = useState('');
+  const [asking, setAsking] = useState<'clear' | 'confirm' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  /* Parsed only when read. The field holds a plain string while typing —
+     reformatting mid-entry is what makes amount inputs unusable. */
+  const toH = (s: string) => Math.round((parseFloat(String(s).replace(/[^\d.]/g, '')) || 0) * 100);
+
+  const pay = useMemo(() => {
+    if (method === 'card') return { card: totals.totalH, cash: 0, sum: totals.totalH, cashNeeded: 0 };
+    if (method === 'cash') {
+      const c = toH(cashIn);
+      return { card: 0, cash: c, sum: c, cashNeeded: totals.totalH };
+    }
+
+    /* Split: the card amount is entered, and the cash side is whatever is left
+       — showing both as free inputs invites two numbers that do not add up. */
+    const card = Math.min(toH(cardIn), totals.totalH);
+    const cash = toH(cashIn);
+    return { card, cash, sum: card + cash, cashNeeded: Math.max(0, totals.totalH - card) };
+  }, [method, cashIn, cardIn, totals.totalH]);
+
+  const shortH = Math.max(0, totals.totalH - pay.sum);
+  const changeH = Math.max(0, pay.sum - totals.totalH);
+  const canPlace = totals.count > 0 && shortH === 0 && !busy;
+
+  const place = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      onPlaced(await placeOrder({ method, cardH: pay.card, cashH: pay.cash, changeH }));
+    } catch (err) {
+      /* Refused by the server, so nothing was taken. The prices on this till
+         were stale: reload them and let the cashier see the new total before
+         charging. Anything else is said as the server said it. */
+      if (err instanceof OrderRefused && err.code === 'price_mismatch') {
+        await reloadCatalog();
+        setError(t.pricesUpdated);
+      } else if (err instanceof OrderRefused && err.code.startsWith('discount')) {
+        setError(t.discountRemoved);
+      } else {
+        setError(err instanceof Error && err.message ? `${t.placeFailed}: ${err.message}` : t.placeFailed);
+      }
+    } finally {
+      setBusy(false);
+      setAsking(null);
+    }
+  };
+
+  return (
+    <>
+      <header className="nz-head">
+        <button onClick={onBack} className="nz-btn nz-btn-ghost nz-btn-sm" style={{ width: 'auto', minHeight: 36 }}>
+          {lang === 'ar' ? '→' : '←'} {t.back}
+        </button>
+        <span className="nz-head-title" style={{ marginInlineStart: 4 }}>{t.reviewOrder}</span>
+        {totals.count > 0 && (
+          <button
+            onClick={() => setAsking('clear')}
+            className="nz-btn nz-btn-ghost nz-btn-sm"
+            style={{ width: 'auto', minHeight: 34, marginInlineStart: 'auto', color: 'var(--nz-danger)' }}
+          >
+            {t.clearOrder}
+          </button>
+        )}
+      </header>
+
+      <div className="nz-body">
+        {lines.map((l) => (
+          <div key={l.id} className="nz-row nz-sep">
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 9 }}>
+              <span style={{ fontWeight: 700 }}>{lang === 'ar' ? l.ar : l.en}</span>
+              <span className="nz-total-fill" />
+              <Money halalas={l.priceH * l.qty} className="nz-item-price" />
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBlockStart: 7 }}>
+              <Stepper qty={l.qty} onChange={(n) => setQty(l.id, n)} max={l.stock} />
+              <span style={{ color: 'var(--nz-text-3)' }}>
+                <Money halalas={l.priceH} /> {lang === 'ar' ? 'للوحدة' : 'each'}
+              </span>
+            </div>
+          </div>
+        ))}
+
+        {lines.length === 0 && (
+          <div className="nz-empty">
+            <p style={{ fontWeight: 600, color: 'var(--nz-text-2)' }}>{t.emptyOrder}</p>
+            <p>{t.emptyOrderHint}</p>
+          </div>
+        )}
+
+        {lines.length > 0 && (
+          <>
+            {/* The breakdown lives here rather than on the order page: three
+                figures across, read once before paying. */}
+            <div className="nz-row" style={{ borderBlockStart: '1px solid var(--nz-line)' }}>
+              {discount && totals.discountH > 0 && (
+                <div className="nz-total-row" style={{ marginBlockEnd: 9, color: 'var(--nz-success)' }}>
+                  <span style={{ color: 'inherit' }}>
+                    {t.discount} · {lang === 'ar' ? discount.name.ar : discount.name.en}
+                  </span>
+                  <span className="nz-total-fill" />
+                  <Money halalas={-totals.discountH} />
+                </div>
+              )}
+              <div className="nz-thirds">
+                <Figure label={t.subtotal} value={<Money halalas={totals.subtotalH - totals.discountH} />} />
+                <Figure label={t.vat} value={<Money halalas={totals.vatH} />} />
+                <Figure label={t.total} value={<Money halalas={totals.totalH} />} strong />
+              </div>
+            </div>
+
+            <div className="nz-row" style={{ borderBlockStart: '1px solid var(--nz-line)' }}>
+              <p className="nz-label">{t.paymentMethod}</p>
+              <div className="nz-thirds">
+                {METHODS.map((m) => (
+                  <button key={m} onClick={() => setMethod(m)} className={`nz-btn nz-btn-sm ${method === m ? '' : 'nz-btn-ghost'}`}>
+                    {t[m]}
+                  </button>
+                ))}
+              </div>
+
+              <div style={{ marginBlockStart: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {method === 'both' && (
+                  <>
+                    {/* Both columns are label-over-box, so the editable amount
+                        and the amount it leaves to collect line up. */}
+                    <div className="nz-halves">
+                      <div>
+                        <label className="nz-label" htmlFor="nz-card">{t.cardAmount}</label>
+                        <input
+                          id="nz-card"
+                          className="nz-input nz-amt"
+                          value={cardIn}
+                          onChange={(e) => setCardIn(e.target.value)}
+                          inputMode="decimal"
+                          dir="ltr"
+                          placeholder="0.00"
+                        />
+                      </div>
+                      <div>
+                        <p className="nz-label">{t.cashDue}</p>
+                        <p className="nz-input nz-readout nz-amt">
+                          <Money halalas={pay.cashNeeded} />
+                        </p>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="nz-label" htmlFor="nz-cash">{t.cashReceived}</label>
+                      <input
+                        id="nz-cash"
+                        className="nz-input nz-amt"
+                        value={cashIn}
+                        onChange={(e) => setCashIn(e.target.value)}
+                        inputMode="decimal"
+                        dir="ltr"
+                        placeholder="0.00"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {method === 'cash' && (
+                  <div>
+                    <label className="nz-label" htmlFor="nz-cash2">{t.cashReceived}</label>
+                    <input
+                      id="nz-cash2"
+                      className="nz-input nz-amt"
+                      value={cashIn}
+                      onChange={(e) => setCashIn(e.target.value)}
+                      inputMode="decimal"
+                      dir="ltr"
+                      placeholder="0.00"
+                    />
+                  </div>
+                )}
+
+                {/* Change beside the total. Green once the order is covered —
+                    the cashier's cue that they can hand it over. */}
+                {method !== 'card' && (
+                  <div className="nz-halves">
+                    <Figure
+                      label={shortH ? t.shortBy : t.changeDue}
+                      value={<Money halalas={shortH || changeH} />}
+                      tone={shortH ? 'bad' : changeH || pay.sum ? 'ok' : undefined}
+                    />
+                    <Figure label={t.total} value={<Money halalas={totals.totalH} />} tone={shortH ? undefined : 'ok'} strong />
+                  </div>
+                )}
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+
+      {error && (
+        <p className="nz-err" role="alert" style={{ margin: '0 12px 6px' }}>
+          {error}
+        </p>
+      )}
+
+      <div className="nz-foot">
+        <button
+          className="nz-btn nz-btn-order"
+          disabled={!canPlace}
+          onClick={() => (confirmPayment ? setAsking('confirm') : void place())}
+        >
+          <span>{busy ? t.placing : t.placeOrder}</span>
+          <span className="nz-total-fill" style={{ opacity: 0.3 }} />
+          <Money halalas={totals.totalH} />
+        </button>
+      </div>
+
+      {asking === 'clear' && (
+        <Sheet title={t.clearOrder} onClose={() => setAsking(null)}>
+          <p style={{ color: 'var(--nz-text-2)', marginBlockEnd: 14 }}>{t.clearOrderAsk}</p>
+          <div className="nz-halves">
+            <button className="nz-btn nz-btn-ghost" onClick={() => setAsking(null)}>
+              {t.cancel}
+            </button>
+            <button
+              className="nz-btn nz-btn-danger"
+              onClick={() => {
+                clear();
+                setAsking(null);
+                onBack();
+              }}
+            >
+              {t.clearOrderConfirm}
+            </button>
+          </div>
+        </Sheet>
+      )}
+
+      {/* Everything that is about to happen, before it does. */}
+      {asking === 'confirm' && (
+        <Sheet title={t.confirmOrder} onClose={() => setAsking(null)}>
+          <div style={{ maxHeight: '32vh', overflowY: 'auto', marginBlockEnd: 11 }}>
+            {lines.map((l) => (
+              <div key={l.id} className="nz-total-row" style={{ paddingBlock: 4 }}>
+                <span style={{ fontWeight: 700 }}>{lang === 'ar' ? l.ar : l.en}</span>
+                <span className="nz-amt" style={{ color: 'var(--nz-text-3)' }}>×{l.qty}</span>
+                <span className="nz-total-fill" />
+                <Money halalas={l.priceH * l.qty} />
+              </div>
+            ))}
+          </div>
+
+          <div className="nz-thirds" style={{ marginBlockEnd: 11 }}>
+            <Figure label={t.subtotal} value={<Money halalas={totals.subtotalH - totals.discountH} />} />
+            <Figure label={t.vat} value={<Money halalas={totals.vatH} />} />
+            <Figure label={t.total} value={<Money halalas={totals.totalH} />} tone="ok" strong />
+          </div>
+
+          <div className="nz-totals" style={{ marginBlockEnd: 14 }}>
+            {totals.discountH > 0 && (
+              <div className="nz-total-row">
+                <span>{t.discount}</span>
+                <span className="nz-total-fill" />
+                <Money halalas={-totals.discountH} />
+              </div>
+            )}
+            <div className="nz-total-row">
+              <span>{t.paymentMethod}</span>
+              <span className="nz-total-fill" />
+              <span style={{ fontWeight: 700 }}>{t[method]}</span>
+            </div>
+            {pay.card > 0 && (
+              <div className="nz-total-row">
+                <span>{t.cardAmount}</span>
+                <span className="nz-total-fill" />
+                <Money halalas={pay.card} />
+              </div>
+            )}
+            {pay.cash > 0 && (
+              <div className="nz-total-row">
+                <span>{t.cashReceived}</span>
+                <span className="nz-total-fill" />
+                <Money halalas={pay.cash} />
+              </div>
+            )}
+            {changeH > 0 && (
+              <div className="nz-total-row" style={{ fontWeight: 700, color: 'var(--nz-success)' }}>
+                <span style={{ color: 'inherit' }}>{t.changeDue}</span>
+                <span className="nz-total-fill" />
+                <Money halalas={changeH} />
+              </div>
+            )}
+          </div>
+
+          <div className="nz-halves">
+            <button className="nz-btn nz-btn-ghost" onClick={() => setAsking(null)}>
+              {t.back}
+            </button>
+            <button className="nz-btn" disabled={busy} onClick={() => void place()}>
+              {busy ? t.placing : t.placeOrder}
+            </button>
+          </div>
+        </Sheet>
+      )}
+    </>
+  );
+}
+
+function Figure({ label, value, tone, strong }: { label: string; value: ReactNode; tone?: 'ok' | 'bad'; strong?: boolean }) {
+  return (
+    <div className={`nz-figure ${tone ? `nz-figure-${tone}` : ''}`}>
+      <p>{label}</p>
+      <p style={strong ? { fontSize: 'var(--nz-size-lg)' } : undefined}>{value}</p>
+    </div>
+  );
+}

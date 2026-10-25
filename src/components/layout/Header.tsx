@@ -14,6 +14,7 @@ import { ThemeToggle } from '@/components/shell/ThemeToggle';
 import { useSession } from '@/contexts/SessionContext';
 import { useAuth } from '@/features/auth/context/AuthContext';
 import { useI18n } from '@/i18n';
+import { isMobileApp } from '@/lib/appMode';
 
 export interface HeaderProps {
   onOpenMobileNav: () => void;
@@ -35,12 +36,15 @@ export function Header({ onOpenMobileNav }: HeaderProps) {
   const [signingOut, setSigningOut] = useState(false);
   const [confirmingSignOut, setConfirmingSignOut] = useState(false);
   const [quickLinksOpen, setQuickLinksOpen] = useState(false);
+  /* The mobile app offers only order taking and billing: no search or quick
+     links that would lead to pages managed from the web. */
+  const inApp = isMobileApp();
 
   /* Ctrl/Cmd-K opens the palette from anywhere, which is what anyone who has
      used a modern tool will try first. */
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      if (!inApp && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         setQuickLinksOpen((value) => !value);
       }
@@ -119,13 +123,16 @@ export function Header({ onOpenMobileNav }: HeaderProps) {
         />
       )}
 
-      <div className="hidden min-w-0 flex-1 md:block">
-        <GlobalSearch className="max-w-xs" />
-      </div>
+      {!inApp && (
+        <div className="hidden min-w-0 flex-1 md:block">
+          <GlobalSearch className="max-w-xs" />
+        </div>
+      )}
 
       <div className="flex flex-1 items-center justify-end gap-1 md:flex-none">
         <LanguageSwitcher variant="compact" className="hidden sm:inline-flex" />
 
+        {!inApp && (
         <button
           type="button"
           onClick={() => setQuickLinksOpen(true)}
@@ -138,6 +145,7 @@ export function Header({ onOpenMobileNav }: HeaderProps) {
             ⌘K
           </kbd>
         </button>
+        )}
 
         <NotificationBell />
 

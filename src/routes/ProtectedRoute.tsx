@@ -1,6 +1,8 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { LoadingState } from '@/components/ui';
 import { useAuth } from '@/features/auth/context/AuthContext';
+import { isMobileApp } from '@/lib/appMode';
+import { ROUTES } from './paths';
 
 /**
  * Gate for everything behind sign-in.
@@ -12,6 +14,9 @@ import { useAuth } from '@/features/auth/context/AuthContext';
 export function ProtectedRoute() {
   const { session, initialising } = useAuth();
   const location = useLocation();
+
+  /* POSAPP has its own screens for order taking and billing (src/device). */
+  if (isMobileApp()) return <Navigate to={ROUTES.device} replace />;
 
   if (initialising) {
     return (
@@ -31,6 +36,8 @@ export function ProtectedRoute() {
 /** Keeps a signed-in person out of the login and registration screens. */
 export function PublicOnlyRoute() {
   const { session, initialising } = useAuth();
+
+  if (isMobileApp()) return <Navigate to={ROUTES.device} replace />;
 
   if (initialising) {
     return (

@@ -185,3 +185,36 @@
     display: none;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Printing                                                            */
+/* ------------------------------------------------------------------ */
+
+/* Documents for the printer are drawn into #print-root (PrintHost). On screen
+   it is never shown. While printService runs a job the body carries
+   .printing-document, and only #print-root reaches the paper — not the cart,
+   the buttons or the dialog the cashier pressed Print in. A page printed with
+   the browser's own Print (a report) is unaffected: without the class, the
+   page prints as it always has. */
+#print-root {
+  display: none;
+}
+
+@media print {
+  body.printing-document {
+    background: #fff !important;
+    margin: 0;
+  }
+
+  body.printing-document > *:not(#print-root) {
+    display: none !important;
+  }
+
+  body.printing-document #print-root {
+    display: block;
+    color: #000;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
+

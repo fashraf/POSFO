@@ -5,6 +5,8 @@
 export const ROUTES = {
   overview: '/',
   dashboard: '/dashboard',
+  /** The handheld app (POSAPP): order taking and billing only. */
+  device: '/device',
   pos: '/pos',
   sales: '/sales',
   catalog: '/catalog',

@@ -11,7 +11,8 @@ import { KitchenOrderModal } from '@/features/kitchen/KitchenOrderModal';
 import { useToast } from '@/contexts/ToastContext';
 import { useI18n, useTranslation } from '@/i18n';
 import { cn } from '@/lib/cn';
-import { kitchenService, safeCall } from '@/services';
+import { billTemplateService, companyService, kitchenService, printService, safeCall } from '@/services';
+import { Receipt } from '@/features/printing/Receipt';
 import {
   LATE_AFTER_SECONDS,
   WARNING_AFTER_SECONDS,
@@ -203,10 +204,43 @@ export default function KitchenPage() {
   const closeOrder = useCallback(() => setSelected(null), []);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- toggleItem reads `selected`
   const toggle = useCallback((itemId: string) => void toggleItem(itemId), [selected]);
-  const printTicket = useCallback(() => {
+  /* The ticket alone, on the kitchen's own template — not the whole board.
+     No prices: a kitchen ticket says what to make, not what it cost. */
+  const printTicket = useCallback(async () => {
+    if (!selected) return;
     toast.info(t('kitchen.toast.printing'));
-    window.print();
-  }, [toast, t]);
+    try {
+      const [company, template] = await Promise.all([
+        companyService.get(),
+        billTemplateService.resolveFor('group'),
+      ]);
+      const created = new Date(selected.createdAt);
+      await printService.print(
+        <Receipt
+          variant="print"
+          template={{ ...template, audience: 'group', showUnitPrice: false, showLineTotal: false }}
+          company={company}
+          kind="group_ticket"
+          titleAr={t('kitchen.title')}
+          titleEn={t('kitchen.title')}
+          invoiceNumber={selected.orderNumber}
+          dateText={Number.isNaN(created.getTime()) ? '' : created.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
+          lines={selected.items.map((item) => ({
+            key: item.id,
+            nameAr: item.nameAr,
+            nameEn: item.nameEn,
+            quantity: item.quantity,
+            unitH: 0,
+            lineTotalH: 0,
+            note: item.note || undefined,
+          }))}
+        />,
+        { paperSize: template.paperSize },
+      );
+    } catch (error) {
+      toast.error(t('kitchen.toast.failed'), error instanceof Error ? error.message : undefined);
+    }
+  }, [selected, toast, t]);
 
   return (
     <div className="flex h-[calc(100svh-4.5rem)] min-h-[32rem] flex-col gap-2">
@@ -424,7 +458,7 @@ export default function KitchenPage() {
         onToggleItem={toggle}
         onCompleteAll={completeAllItems}
         onSetStatus={applyStatus}
-        onPrint={printTicket}
+        onPrint={() => void printTicket()}
         busy={busy}
       />
     </div>

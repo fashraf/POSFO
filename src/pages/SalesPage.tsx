@@ -138,6 +138,19 @@ export default function SalesPage() {
      sales is net of returns (summary.netH already has the refunds off). */
   const visible = sales;
 
+  const emptyState = (
+    <EmptyState
+      icon={<Receipt />}
+      title={isFiltered ? t('sales.empty.filteredTitle') : t('sales.empty.title')}
+      description={isFiltered ? t('sales.empty.filteredDescription') : t('sales.empty.description')}
+      action={
+        isFiltered ? undefined : (
+          <Button onClick={() => navigate(ROUTES.pos)}>{t('sales.empty.goToPos')}</Button>
+        )
+      }
+    />
+  );
+
   const averageH = summary.invoices === 0 ? 0 : Math.round(summary.netH / summary.invoices);
 
   const customerName = (id: string | null) => {
@@ -297,6 +310,45 @@ export default function SalesPage() {
         </div>
       ) : (
         <div className="overflow-hidden rounded-lg border border-ink-200 bg-surface">
+          {/* Phones: one card per invoice. Eight columns in 360px wrapped the
+              invoice number over two lines and the date over five; a card
+              reads top to bottom with nothing squeezed. */}
+          <ul className="divide-y divide-ink-200 sm:hidden">
+            {visible.length === 0 ? (
+              <li className="px-3 py-8">{emptyState}</li>
+            ) : (
+              visible.map((sale) => (
+                <li key={sale.id}>
+                  <button
+                    type="button"
+                    onClick={() => void openSale(sale)}
+                    className="flex w-full flex-col gap-1 px-3 py-2.5 text-start transition-colors hover:bg-ink-50 active:bg-ink-100"
+                  >
+                    <span className="flex w-full items-center justify-between gap-2">
+                      <span className="numeric whitespace-nowrap text-sm font-semibold text-ink-900" dir="ltr">
+                        {sale.invoiceNumber}
+                      </span>
+                      <CurrencyDisplay amount={sale.totalH} className="text-sm font-semibold text-ink-900" />
+                    </span>
+                    <span className="flex w-full items-center justify-between gap-2 text-xs text-ink-500">
+                      <span className="numeric truncate">
+                        {formatDate(sale.soldAt, { language, withTime: true })}
+                      </span>
+                      <Badge tone={STATUS_TONES[sale.status]} dot>
+                        {t(`sales.status.${sale.status}`)}
+                      </Badge>
+                    </span>
+                    <span className="w-full truncate text-xs text-ink-500">
+                      {customerName(sale.customerId)} · {formatNumber(sale.itemCount, { language })} ·{' '}
+                      {t(`pos.payment.${sale.paymentMethod ?? 'unknown'}`)}
+                    </span>
+                  </button>
+                </li>
+              ))
+            )}
+          </ul>
+
+          <div className="hidden sm:block">
           <Table>
             <TableHead>
               <TableRow>
@@ -314,30 +366,15 @@ export default function SalesPage() {
             <TableBody>
               {visible.length === 0 ? (
                 <TableEmptyRow colSpan={8}>
-                  <EmptyState
-                    icon={<Receipt />}
-                    title={isFiltered ? t('sales.empty.filteredTitle') : t('sales.empty.title')}
-                    description={
-                      isFiltered
-                        ? t('sales.empty.filteredDescription')
-                        : t('sales.empty.description')
-                    }
-                    action={
-                      isFiltered ? undefined : (
-                        <Button onClick={() => navigate(ROUTES.pos)}>
-                          {t('sales.empty.goToPos')}
-                        </Button>
-                      )
-                    }
-                  />
+                  {emptyState}
                 </TableEmptyRow>
               ) : (
                 visible.map((sale) => (
                   <TableRow key={sale.id} interactive onClick={() => void openSale(sale)}>
-                    <TableCell className="numeric font-medium text-ink-900">
+                    <TableCell className="numeric whitespace-nowrap font-medium text-ink-900">
                       {sale.invoiceNumber}
                     </TableCell>
-                    <TableCell className="text-ink-600">
+                    <TableCell className="whitespace-nowrap text-ink-600">
                       {formatDate(sale.soldAt, { language, withTime: true })}
                     </TableCell>
                     <TableCell className="text-ink-600">{customerName(sale.customerId)}</TableCell>
@@ -363,6 +400,7 @@ export default function SalesPage() {
               )}
             </TableBody>
           </Table>
+          </div>
 
           {total > PAGE_SIZE && (
             <Pagination page={page} pageSize={PAGE_SIZE} total={total} onPageChange={setPage} />

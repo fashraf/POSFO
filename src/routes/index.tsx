@@ -58,6 +58,7 @@ const RolesPage = lazy(() => import('@/pages/access/RolesPage'));
 const RoleFormPage = lazy(() => import('@/pages/access/RoleFormPage'));
 const OverviewPage = lazy(() => import('@/pages/OverviewPage'));
 const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'));
+const DeviceApp = lazy(() => import('@/device/DeviceApp'));
 
 const Login = lazy(() => import('@/features/auth/pages/Login'));
 const Register = lazy(() => import('@/features/auth/pages/Register'));
@@ -76,6 +77,9 @@ function Page({ children }: { children: ReactNode }) {
  * <ProtectedRoute>, so adding a page cannot accidentally leave it unguarded.
  */
 export const router = createBrowserRouter([
+  /* The handheld app signs in on its own screen, so it sits outside both
+     guards. Inside POSAPP the guards send everything here. */
+  { path: 'device/*', element: <Page><DeviceApp /></Page>, errorElement: <RouteErrorBoundary /> },
   {
     element: <PublicOnlyRoute />,
     errorElement: <RouteErrorBoundary />,

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { ListRestart, Minus, PauseCircle, Plus, ShoppingCart, Trash2, X } from 'lucide-react';
 import { Button, CurrencyDisplay } from '@/components/ui';
 import { DiscountPicker } from './DiscountPicker';
@@ -134,16 +135,10 @@ export function CartPanel({
                     <Minus aria-hidden className="h-3 w-3" />
                   </button>
 
-                  <input
-                    type="number"
-                    min="1"
-                    dir="ltr"
-                    value={line.quantity}
-                    onChange={(event) =>
-                      cart.setQuantity(line.id, Number(event.target.value) || 0)
-                    }
-                    aria-label={nameOf(line)}
-                    className="numeric h-6 w-9 border-x border-ink-200 bg-surface text-center text-xs text-ink-900 outline-none focus:bg-brand-50/50 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                  <QuantityInput
+                    quantity={line.quantity}
+                    label={nameOf(line)}
+                    onCommit={(quantity) => cart.setQuantity(line.id, quantity)}
                   />
 
                   <button
@@ -239,3 +234,81 @@ export function CartPanel({
     </aside>
   );
 }
+
+/**
+ * A line's quantity, typed.
+ *
+ * The cashier clears the old number before typing the new one, so the field
+ * is empty for a moment. That emptiness was being committed as quantity 0,
+ * which the cart treats as "remove the line" — the item vanished, the field
+ * with it, and the new number had nowhere to go. Now the field keeps its own
+ * draft: a whole number of 1 or more applies as it is typed; anything else
+ * (empty, 0, not a number) is never applied, and on leaving the field or
+ * pressing Enter the last good quantity comes back. Removing a line is only
+ * ever the explicit × or − at 1.
+ */
+function QuantityInput({
+  quantity,
+  label,
+  onCommit,
+}: {
+  quantity: number;
+  label: string;
+  onCommit: (quantity: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(quantity));
+  const [editing, setEditing] = useState(false);
+
+  /* The +/- buttons and stock limits change the quantity from outside. */
+  useEffect(() => {
+    if (!editing) setDraft(String(quantity));
+  }, [quantity, editing]);
+
+  const parse = (value: string) => (/^\d+$/.test(value.trim()) ? Number(value.trim()) : NaN);
+
+  function change(value: string) {
+    setDraft(value);
+    const next = parse(value);
+    if (Number.isInteger(next) && next >= 1 && next !== quantity) onCommit(next);
+  }
+
+  function finish() {
+    setEditing(false);
+    const next = parse(draft);
+    if (!Number.isInteger(next) || next < 1) {
+      setDraft(String(quantity));
+      return;
+    }
+    if (next !== quantity) onCommit(next);
+  }
+
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      pattern="[0-9]*"
+      dir="ltr"
+      value={editing ? draft : String(quantity)}
+      onFocus={(event) => {
+        setEditing(true);
+        setDraft(String(quantity));
+        event.currentTarget.select();
+      }}
+      onChange={(event) => change(event.target.value)}
+      onBlur={finish}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          event.currentTarget.blur();
+        }
+        if (event.key === 'Escape') {
+          setDraft(String(quantity));
+          event.currentTarget.blur();
+        }
+      }}
+      aria-label={label}
+      className="numeric h-6 w-9 border-x border-ink-200 bg-surface text-center text-xs text-ink-900 outline-none focus:bg-brand-50/50"
+    />
+  );
+}
+

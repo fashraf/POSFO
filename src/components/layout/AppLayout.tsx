@@ -1,4 +1,6 @@
-import { Outlet } from 'react-router-dom';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import { allowedInApp, isMobileApp } from '@/lib/appMode';
+import { ROUTES } from '@/routes/paths';
 import { useIsDesktop } from '@/hooks/useMediaQuery';
 import { useDisclosure } from '@/hooks/useDisclosure';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
@@ -16,9 +18,16 @@ export function AppLayout() {
   const isDesktop = useIsDesktop();
   const mobileNav = useDisclosure(false);
   const [collapsed, setCollapsed] = useLocalStorage('app.sidebar.collapsed', false);
+  const location = useLocation();
+
+  /* In the mobile app, a page that is managed from the web (a dashboard link,
+     a notification) goes to the dashboard rather than opening. */
+  const blockedInApp = isMobileApp() && !allowedInApp(location.pathname);
 
   return (
-    <div className="flex h-svh overflow-hidden bg-ink-50">
+    /* relative: anything absolutely positioned inside the app is clipped by
+       this box rather than widening the page (see Table). */
+    <div className="relative flex h-svh overflow-hidden bg-ink-50">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-toast focus:rounded focus:bg-surface focus:px-4 focus:py-2 focus:text-base focus:font-medium focus:shadow-md"
@@ -42,7 +51,7 @@ export function AppLayout() {
             top of the last rows (the receivables Collect button among them). */}
         <main id="main-content" className="flex-1 shrink-0 px-3 py-3 sm:px-4 sm:py-4">
           <div className="mx-auto h-full w-full max-w-[1600px]">
-            <Outlet />
+            {blockedInApp ? <Navigate to={ROUTES.dashboard} replace /> : <Outlet />}
           </div>
         </main>
 

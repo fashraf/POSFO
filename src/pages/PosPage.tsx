@@ -6,6 +6,7 @@ import { CartPanel } from '@/features/pos/CartPanel';
 import { ApprovalModal } from '@/features/pos/ApprovalModal';
 import { CheckoutModal, type CheckoutResult } from '@/features/pos/CheckoutModal';
 import { OrderComplete } from '@/features/pos/OrderComplete';
+import { printSaleDocument } from '@/features/printing/printSale';
 import { CategoryScroller } from '@/features/pos/CategoryScroller';
 import { ProductGrid } from '@/features/pos/ProductGrid';
 import { cartStorageKey, usePosCart } from '@/features/pos/usePosCart';
@@ -21,7 +22,6 @@ import {
   customerService,
   discountService,
   printGroupService,
-  printService,
   settingsService,
   safeCall,
   salesService,
@@ -33,7 +33,7 @@ import { isProduct } from '@/types/catalog';
 import type { CatalogItem, Category } from '@/types/catalog';
 import type { Customer, Sale, SalePayment } from '@/types/sales';
 import { buildPrintDocuments, groupsInOrder } from '@/types/printing';
-import type { PrintGroup } from '@/types/printing';
+import type { PrintDocument, PrintGroup } from '@/types/printing';
 import type { BranchSettings } from '@/types/settings';
 import { NO_APPROVAL, resolveAutomatic } from '@/types/discounts';
 import type { Discount, DiscountApproval, DiscountableLine } from '@/types/discounts';
@@ -186,11 +186,53 @@ export default function PosPage() {
   }, [cart.isEmpty]);
 
   /* Keep focus in the scan field: a hardware scanner is a keyboard, and it types
-     wherever the caret happens to be. */
+     wherever the caret happens to be. Only with a mouse and keyboard, though —
+     on a touch till, focusing the field opens the on-screen keyboard, which
+     covers half the screen and hides the cart and Charge button. There the
+     scanner is caught below instead, and search opens only when tapped. */
   useEffect(() => {
-    if (payment.isOpen) return;
+    if (payment.isOpen || isTouchDevice()) return;
     scanRef.current?.focus();
   }, [payment.isOpen, items.length]);
+
+  /*
+   * A hardware scanner on a touch till, with no field focused.
+   *
+   * A scanner types a whole code in a few milliseconds and ends with Enter; a
+   * person does not. Keys that arrive that fast while nothing editable has
+   * focus are collected and treated as a scan, so scanning works without the
+   * on-screen keyboard ever opening.
+   */
+  const addByCodeRef = useRef<(code: string) => boolean>(() => false);
+  useEffect(() => {
+    if (payment.isOpen) return;
+    let buffer = '';
+    let last = 0;
+
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const editable =
+        target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+      if (editable || event.ctrlKey || event.metaKey || event.altKey) return;
+
+      const now = Date.now();
+      if (now - last > 80) buffer = '';
+      last = now;
+
+      if (event.key === 'Enter') {
+        if (buffer.length >= 3) {
+          event.preventDefault();
+          if (!addByCodeRef.current(buffer)) setSearch(buffer);
+        }
+        buffer = '';
+        return;
+      }
+      if (event.key.length === 1) buffer += event.key;
+    };
+
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [payment.isOpen]);
 
   /* The basket, reduced to what a discount rule needs to reason about. */
   const discountableLines: DiscountableLine[] = useMemo(
@@ -347,6 +389,17 @@ export default function PosPage() {
       setSearch('');
     }
   }
+
+  /** Add the item with this exact barcode or SKU; false when there is none. */
+  addByCodeRef.current = (code: string) => {
+    const term = code.trim();
+    const exact = items.find(
+      (item) => isProduct(item) && (item.barcode === term || item.sku === term),
+    );
+    if (!exact) return false;
+    addItem(exact);
+    return true;
+  };
 
   /**
    * Commit the sale.
@@ -558,19 +611,40 @@ export default function PosPage() {
     [completedLines, printGroups, itemGroupIds],
   );
 
+  /**
+   * Print one document of the completed sale: the bill, or one group's ticket.
+   *
+   * Drawn with the template that document resolves to (the group's own ticket
+   * if it has one, else the default bill) and handed to printService, which
+   * prints that receipt alone — not the screen behind it.
+   */
+  /* Drawn and sent by the shared helper, which the handheld uses too. */
+  function printOne(document: PrintDocument, sale: Sale) {
+    return printSaleDocument(document, sale, completedChangeH);
+  }
+
   async function printDocument(documentId: string) {
     const documents = buildPrintDocuments(completedLines, printGroups, itemGroupIds);
     const target = documents.find((document) => document.id === documentId);
-    if (!target) return;
-    await printService.print(target.id);
+    if (!target || !completedSale) return;
+    try {
+      await printOne(target, completedSale);
+    } catch (error) {
+      toast.error(t('pos.toast.printFailed'), error instanceof Error ? error.message : undefined);
+    }
   }
 
   async function printEverything() {
+    if (!completedSale) return;
     const documents = buildPrintDocuments(completedLines, printGroups, itemGroupIds);
     /* Sequential: each document is a separate physical print job, and firing
        them together would interleave on a single-roll printer. */
-    for (const document of documents) {
-      await printService.print(document.id);
+    try {
+      for (const document of documents) {
+        await printOne(document, completedSale);
+      }
+    } catch (error) {
+      toast.error(t('pos.toast.printFailed'), error instanceof Error ? error.message : undefined);
     }
   }
 
@@ -737,3 +811,10 @@ export default function PosPage() {
     </div>
   );
 }
+
+/** A touch screen with no fine pointer: a phone, a tablet, a SUNMI till. */
+function isTouchDevice(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
+    && !window.matchMedia('(pointer: fine)').matches;
+}
+

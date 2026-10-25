@@ -4,6 +4,7 @@ import { ToastProvider } from '@/contexts/ToastContext';
 import { SessionProvider } from '@/contexts/SessionContext';
 import { ThemeProvider } from '@/contexts/ThemeContext';
 import { AuthProvider } from '@/features/auth/context/AuthContext';
+import { PrintHost } from '@/features/printing/PrintHost';
 import { router } from '@/routes';
 
 /**
@@ -21,6 +22,8 @@ export default function App() {
           <SessionProvider>
             <RouterProvider router={router} />
           </SessionProvider>
+          {/* Inside the providers, so a printed receipt has the language. */}
+          <PrintHost />
         </AuthProvider>
         </ToastProvider>
       </ThemeProvider>

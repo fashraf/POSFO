@@ -6,6 +6,7 @@ import { Badge } from './Badge';
 import { cn } from '@/lib/cn';
 import { useTranslation } from '@/i18n';
 import { useToast } from '@/contexts/ToastContext';
+import { callNative, isNativeApp, textToBase64 } from '@/lib/nativeApp';
 
 /** Escapes a cell so commas and quotes survive the round trip. */
 function csvCell(value: unknown): string {
@@ -57,14 +58,33 @@ export function DataTools({
   const [importing, setImporting] = useState(false);
   const [parsed, setParsed] = useState<string[][]>([]);
 
-  function exportCsv() {
+  async function exportCsv() {
     const csv = toCsv(rows, columns);
+    const name = `${filename}-${new Date().toISOString().slice(0, 10)}.csv`;
+
+    /* Inside the mobile app a download link goes nowhere; the app saves the
+       file and opens the share sheet instead. */
+    if (isNativeApp()) {
+      try {
+        await callNative({
+          type: 'download',
+          filename: name,
+          mimeType: 'text/csv',
+          base64: textToBase64(`\uFEFF${csv}`),
+        });
+        toast.success(t('dataTools.exported', { count: rows.length }));
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : String(error));
+      }
+      return;
+    }
+
     const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
 
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${filename}-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = name;
     link.click();
 
     URL.revokeObjectURL(url);

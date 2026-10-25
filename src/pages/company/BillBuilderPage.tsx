@@ -17,7 +17,7 @@ import {
 import { BillPreview } from '@/features/company/BillPreview';
 import { useToast } from '@/contexts/ToastContext';
 import { useI18n, useTranslation } from '@/i18n';
-import { billTemplateService, companyService, printGroupService, safeCall } from '@/services';
+import { billTemplateService, companyService, printGroupService, printService, safeCall } from '@/services';
 import type { Alignment, BillLanguage, BillTemplate, PaperSize } from '@/types/company';
 import type { BillAudience, CompanyProfile } from '@/types/company';
 import { DEFAULT_BILL_TEMPLATE } from '@/types/company';
@@ -147,7 +147,25 @@ export default function BillBuilderPage({ mode }: { mode: 'create' | 'edit' }) {
         description={t('bill.description')}
         actions={
           <>
-            <Button variant="outline" leadingIcon={<Printer />} onClick={() => window.print()}>
+            {/* The receipt alone, at its paper size — not the builder around it. */}
+            <Button
+              variant="outline"
+              leadingIcon={<Printer />}
+              disabled={!template || !company}
+              onClick={() => {
+                if (!template || !company) return;
+                /* A printer problem (no printer, paper out, cover open) is
+                   said, not swallowed — a preview that silently does nothing
+                   looks like a broken button. */
+                printService
+                  .print(<BillPreview template={template} company={company} variant="print" />, {
+                    paperSize: template.paperSize,
+                  })
+                  .catch((error: unknown) =>
+                    toast.error(t('pos.toast.printFailed'), error instanceof Error ? error.message : undefined),
+                  );
+              }}
+            >
               {t('bill.actions.print')}
             </Button>
             <Button leadingIcon={<Save />} onClick={save} loading={saving}>
@@ -159,7 +177,7 @@ export default function BillBuilderPage({ mode }: { mode: 'create' | 'edit' }) {
 
       {/* Configuration on the left, live receipt on the right. Every toggle
           changes the paper immediately — that feedback is the whole point. */}
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_auto]">
         <Card>
           <CardBody className="space-y-3">
             {/* What this template prints comes first: it changes what the rest

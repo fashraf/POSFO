@@ -311,6 +311,7 @@ export const en = {
     toast: {
       completed: 'Sale {invoice} completed',
       failed: 'Could not complete the sale',
+      printFailed: 'Could not print',
       cartCleared: 'Cart cleared',
       maxStock: 'No more stock available',
       pricesUpdated: 'Prices were updated from the catalog. Check the new total before charging.',
@@ -1550,6 +1551,9 @@ export const en = {
       grandTotal: 'TOTAL',
       vat: 'VAT',
       cr: 'CR',
+      cashier: 'Cashier',
+      paid: 'Paid',
+      change: 'Change',
     },
     actions: { save: 'Save template', reset: 'Reset to default', print: 'Print preview' },
     resetTitle: 'Reset the template?',

@@ -310,6 +310,7 @@ export const ar: Dictionary = {
     toast: {
       completed: 'تمّت الفاتورة {invoice}',
       failed: 'تعذّر إتمام الفاتورة',
+      printFailed: 'تعذّرت الطباعة',
       cartCleared: 'تم تفريغ السلة',
       maxStock: 'لا يوجد مخزون إضافي',
       pricesUpdated: 'تم تحديث الأسعار من قائمة الأصناف. راجع الإجمالي الجديد قبل التحصيل.',
@@ -1538,6 +1539,9 @@ export const ar: Dictionary = {
       grandTotal: 'الإجمالي',
       vat: 'الرقم الضريبي',
       cr: 'السجل التجاري',
+      cashier: 'الكاشير',
+      paid: 'المدفوع',
+      change: 'الباقي',
     },
     actions: { save: 'حفظ القالب', reset: 'إعادة للوضع الافتراضي', print: 'معاينة الطباعة' },
     resetTitle: 'إعادة ضبط القالب؟',
