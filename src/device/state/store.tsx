@@ -1,9 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAuth } from '@/features/auth/context/AuthContext';
 import { useSession } from '@/contexts/SessionContext';
+import { callNative, isNativeApp } from '@/lib/nativeApp';
 import { STRINGS, type Lang, type Strings } from '../strings';
 import {
+  buildRequest,
   deviceService,
+  isFinalRefusal,
   isNetworkFailure,
   totalsOf,
   type AppliedDiscount,
@@ -16,6 +19,8 @@ import {
 } from './service';
 
 export type AddResult = 'added' | 'out_of_stock';
+
+export type PrintResult = { ok: boolean; cancelled?: boolean; message?: string };
 
 interface DeviceContextValue {
   t: Strings;
@@ -30,8 +35,11 @@ interface DeviceContextValue {
 
   signedIn: boolean;
   userName: string;
+  branchId: string | null;
   branchName: string;
   signOut: () => Promise<void>;
+  /** May open the cash drawer (pos.open_drawer: owner, manager). */
+  canOpenDrawer: boolean;
 
   items: DeviceItem[];
   categories: DeviceCategory[];
@@ -53,7 +61,15 @@ interface DeviceContextValue {
   syncing: boolean;
   lastSync: string | null;
   online: boolean;
+  /** Waiting to be sent. Refused orders are not counted here. */
   pendingCount: number;
+  /** Refused by the server and waiting for a manager. */
+  failedCount: number;
+  /** Bumped after every refresh, so screens with their own figures re-read them. */
+  refreshTick: number;
+  /** Catalog, orders and figures again (pull-to-refresh). */
+  refreshAll: () => Promise<void>;
+  print: (order: DeviceOrder) => Promise<PrintResult>;
 }
 
 const Ctx = createContext<DeviceContextValue | null>(null);
@@ -82,24 +98,58 @@ const loadSettings = (): Settings => {
 };
 
 /* The queue of orders taken while the server could not be reached. Kept on
-   the device, per user and branch, until they sync: the customer has paid. */
+   the device, per user and branch, until they sync: the customer has paid.
+   Orders the server refused stay here too, marked failed, for good — the
+   phone never deletes a paid order (QA N20). */
 const queueKey = (userId: string, branchId: string | null) => `nz-device-queue:${userId}:${branchId ?? '-'}`;
 
-const loadQueue = (key: string): DeviceOrder[] => {
-  try {
-    return JSON.parse(localStorage.getItem(key) ?? '[]') as DeviceOrder[];
-  } catch {
-    return [];
-  }
-};
+/* The last catalog and order list, so a till restarted without network can
+   still sell (QA N17). Per user and branch, like the queue. */
+const cacheKey = (kind: 'catalog' | 'orders', userId: string, branchId: string | null) =>
+  `nz-device-${kind}:${userId}:${branchId ?? '-'}`;
 
-const saveQueue = (key: string, queue: DeviceOrder[]) => {
+/* Who was signed in and where: with no network at start the session cannot
+   load the branch list, and without the branch the queue key — and so the
+   unsent orders — would seem to vanish. */
+const LAST_KEY = 'nz-device-last';
+
+interface LastPlace {
+  userId: string;
+  branchId: string;
+  branchNameAr: string;
+  branchNameEn: string;
+}
+
+function readJson<T>(key: string, fallback: T): T {
   try {
-    localStorage.setItem(key, JSON.stringify(queue));
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
   } catch {
-    /* Storage refused: the order stays in memory until the app closes. */
+    return fallback;
   }
-};
+}
+
+function writeJson(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* Storage refused or full: the data stays in memory until the app closes. */
+  }
+}
+
+/* Orders queued by an earlier version carry no sync state: they are pending. */
+const loadQueue = (key: string): DeviceOrder[] =>
+  readJson<DeviceOrder[]>(key, []).map((o) => ({
+    ...o,
+    syncState: o.syncState ?? 'pending',
+    synced: false,
+    returnedH: o.returnedH ?? null,
+  }));
+
+const saveQueue = (key: string, queue: DeviceOrder[]) => writeJson(key, queue);
+
+/** How often the till re-reads the catalog, orders and figures while on screen. */
+const REFRESH_EVERY_MS = 2 * 60_000;
 
 export function DeviceProvider({ children }: { children: ReactNode }) {
   const saved = useRef(loadSettings()).current;
@@ -136,11 +186,42 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     document.documentElement.setAttribute('lang', t.lang);
   }, [t.dir, t.lang]);
 
+  /* The app's own screens (offline page, admin PIN) speak the till's language. */
+  useEffect(() => {
+    if (isNativeApp()) callNative({ type: 'setLanguage', lang }).catch(() => undefined);
+  }, [lang]);
+
   const signedIn = auth.status === 'authenticated' && Boolean(session.user);
   const userId = session.user?.id ?? '';
-  const branchId = session.activeBranch?.id ?? null;
   const userName = (lang === 'ar' ? session.user?.nameAr : session.user?.nameEn) || session.user?.nameEn || '';
-  const branchName = (lang === 'ar' ? session.activeBranch?.nameAr : session.activeBranch?.nameEn) ?? '';
+
+  /* The session's branch, or — while it cannot be loaded (offline start) —
+     the one this user last worked at on this device. */
+  const activeBranch = session.activeBranch;
+  const [last, setLast] = useState<LastPlace | null>(() => readJson<LastPlace | null>(LAST_KEY, null));
+  useEffect(() => {
+    if (!userId || !activeBranch) return;
+    const next: LastPlace = {
+      userId,
+      branchId: activeBranch.id,
+      branchNameAr: activeBranch.nameAr,
+      branchNameEn: activeBranch.nameEn,
+    };
+    writeJson(LAST_KEY, next);
+    setLast(next);
+  }, [userId, activeBranch]);
+  const remembered = last && last.userId === userId ? last : null;
+  const branchId = activeBranch?.id ?? remembered?.branchId ?? null;
+  const branchName =
+    (activeBranch
+      ? lang === 'ar' ? activeBranch.nameAr : activeBranch.nameEn
+      : lang === 'ar' ? remembered?.branchNameAr : remembered?.branchNameEn) ?? '';
+
+  /* Nothing is loaded until the branch is known, or known to be unknowable:
+     loading for "no branch" first and the real one a moment later sent every
+     request twice. */
+  const ready = signedIn && (branchId != null || !session.loading);
+  const canOpenDrawer = session.can('pos.open_drawer');
 
   /* Real connectivity, not a guess. */
   const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
@@ -160,22 +241,38 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<DeviceItem[]>([]);
   const [categories, setCategories] = useState<DeviceCategory[]>([]);
   const [catalogState, setCatalogState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const catalogKey = cacheKey('catalog', userId, branchId);
+  const haveItems = useRef(false);
+
+  /* The saved copy first, so the till can sell before (or without) the network. */
+  useEffect(() => {
+    if (!userId) return;
+    const saved = readJson<{ items: DeviceItem[]; categories: DeviceCategory[] } | null>(catalogKey, null);
+    setItems(saved?.items ?? []);
+    setCategories(saved?.categories ?? []);
+    haveItems.current = Boolean(saved?.items.length);
+    setCatalogState(saved ? 'ready' : 'loading');
+  }, [catalogKey, userId]);
 
   const reloadCatalog = useCallback(async () => {
-    setCatalogState('loading');
+    if (!haveItems.current) setCatalogState('loading');
     try {
       const result = await deviceService.catalog(branchId);
       setItems(result.items);
       setCategories(result.categories);
+      haveItems.current = result.items.length > 0;
+      writeJson(catalogKey, result);
       setCatalogState('ready');
     } catch {
-      setCatalogState('error');
+      /* With a saved copy on screen, a failed refresh is not an error: the
+         till keeps selling from it and tries again on the next refresh. */
+      setCatalogState(haveItems.current ? 'ready' : 'error');
     }
-  }, [branchId]);
+  }, [branchId, catalogKey]);
 
   useEffect(() => {
-    if (signedIn) void reloadCatalog();
-  }, [signedIn, reloadCatalog]);
+    if (ready) void reloadCatalog();
+  }, [ready, reloadCatalog]);
 
   /*──────────────────────────────────────────────────────────── cart ──*/
 
@@ -252,43 +349,75 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
 
   const qKey = queueKey(userId, branchId);
   const [queue, setQueue] = useState<DeviceOrder[]>([]);
+  const queueRef = useRef<DeviceOrder[]>([]);
   useEffect(() => {
-    if (userId) setQueue(loadQueue(qKey));
+    if (!userId) return;
+    const loaded = loadQueue(qKey);
+    queueRef.current = loaded;
+    setQueue(loaded);
   }, [qKey, userId]);
 
+  /* Written through at once — the ref too, so a sync running in the same
+     tick sees what the last step changed. */
   const updateQueue = useCallback(
-    (next: (cur: DeviceOrder[]) => DeviceOrder[]) =>
-      setQueue((cur) => {
-        const value = next(cur);
-        saveQueue(qKey, value);
-        return value;
-      }),
+    (next: (cur: DeviceOrder[]) => DeviceOrder[]) => {
+      const value = next(queueRef.current);
+      queueRef.current = value;
+      saveQueue(qKey, value);
+      setQueue(value);
+    },
     [qKey],
   );
 
+  const ordersKey = cacheKey('orders', userId, branchId);
   const [serverOrders, setServerOrders] = useState<DeviceOrder[]>([]);
   const [ordersState, setOrdersState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [lastSync, setLastSync] = useState<string | null>(null);
-
-  const reloadOrders = useCallback(async () => {
-    setOrdersState('loading');
-    try {
-      setServerOrders(await deviceService.orders(branchId));
-      setOrdersState('ready');
-      setLastSync(new Date().toISOString());
-    } catch {
-      setOrdersState('error');
-    }
-  }, [branchId]);
+  const haveOrders = useRef(false);
 
   useEffect(() => {
-    if (signedIn) void reloadOrders();
-  }, [signedIn, reloadOrders]);
+    if (!userId) return;
+    const saved = readJson<{ orders: DeviceOrder[]; at: string | null } | null>(ordersKey, null);
+    setServerOrders(saved?.orders ?? []);
+    setLastSync(saved?.at ?? null);
+    haveOrders.current = Boolean(saved);
+    setOrdersState(saved ? 'ready' : 'loading');
+  }, [ordersKey, userId]);
 
-  /* Unsent orders first — they are the ones that need attention. */
-  const orders = useMemo(() => [...queue, ...serverOrders], [queue, serverOrders]);
+  const reloadOrders = useCallback(async () => {
+    if (!haveOrders.current) setOrdersState('loading');
+    try {
+      const fresh = await deviceService.orders(branchId);
+      const at = new Date().toISOString();
+      setServerOrders(fresh);
+      haveOrders.current = true;
+      writeJson(ordersKey, { orders: fresh, at });
+      setOrdersState('ready');
+      setLastSync(at);
+    } catch {
+      setOrdersState(haveOrders.current ? 'ready' : 'error');
+    }
+  }, [branchId, ordersKey]);
+
+  useEffect(() => {
+    if (ready) void reloadOrders();
+  }, [ready, reloadOrders]);
+
+  /* Unsent and refused orders first — they are the ones that need attention.
+     One the server now has (a sync raced the list) shows once, as synced. */
+  const orders = useMemo(() => {
+    const known = new Set(serverOrders.map((o) => o.saleId));
+    return [...queue.filter((o) => !o.saleId || !known.has(o.saleId)), ...serverOrders];
+  }, [queue, serverOrders]);
 
   const cashierName = userName || session.user?.nameEn || '';
+
+  /* Home's figures are its own request; this tells it when to read them again. */
+  const [refreshTick, setRefreshTick] = useState(0);
+  const refreshAll = useCallback(async () => {
+    await Promise.all([reloadCatalog(), reloadOrders()]);
+    setRefreshTick((n) => n + 1);
+  }, [reloadCatalog, reloadOrders]);
 
   const placeOrder = useCallback(
     async (payment: DevicePayment): Promise<DeviceOrder> => {
@@ -305,21 +434,28 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
         payment,
         status: 'paid',
         synced: false,
+        syncState: 'pending',
+        returnedH: null,
         cashierName,
         discountId: discount?.id ?? null,
         discountGrossH: discount?.amountH ?? 0,
       };
+      /* The request is fixed now and stored with the order: a retry, and a
+         report to the manager if it is refused, carry exactly this body. */
+      draft.request = buildRequest(draft, branchId);
 
       try {
         const confirmed = await deviceService.placeOrder(draft, { branchId, cashierName });
         setServerOrders((cur) => [confirmed, ...cur]);
         setLines([]);
         void reloadCatalog(); // stock moved
+        setRefreshTick((n) => n + 1);
         return confirmed;
       } catch (error) {
         /* No answer from the server: kept on the device and marked pending.
            Never discarded — the customer has already paid. A refusal (stale
-           price, no stock) is thrown to the screen instead: nothing was taken. */
+           price, no stock, drawer closed) is thrown to the screen instead:
+           nothing was taken. */
         if (isNetworkFailure(error)) {
           updateQueue((cur) => [draft, ...cur]);
           setLines([]);
@@ -331,32 +467,156 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     [lines, totals, discount, cashierName, branchId, updateQueue, reloadCatalog],
   );
 
+  /** Mark one queued order. */
+  const patchQueued = useCallback(
+    (localId: string, patch: (o: DeviceOrder) => DeviceOrder) =>
+      updateQueue((cur) => cur.map((o) => (o.localId === localId ? patch(o) : o))),
+    [updateQueue],
+  );
+
   const [syncing, setSyncing] = useState(false);
+  const syncBusy = useRef(false);
+  const lastRun = useRef(0);
+
+  /**
+   * Send what is waiting, settle what was refused, then read everything again.
+   *
+   *  1. Pending orders, oldest first. No answer → stop, still offline. A final
+   *     refusal (422 insufficient_stock, drawer_closed…) → the order is marked
+   *     failed, kept, never sent again.
+   *  2. Failed orders not yet reported → POST /api/sales/offline-issues, with
+   *     the exact request that was refused. Retried on every sync until it
+   *     lands; then the order reads «أُبلغ المدير».
+   *  3. Where the manager has got to (GET …/by-local): posted → it becomes an
+   *     ordinary synced order with its invoice; refunded → «مُسترد».
+   *  4. Catalog, orders and figures again — «مزامنة الآن» used to send the
+   *     queue only, so a new product waited for a re-login (QA F03).
+   */
   const sync = useCallback(async () => {
+    if (syncBusy.current) return;
+    syncBusy.current = true;
+    lastRun.current = Date.now();
     setSyncing(true);
+    let reachable = true;
     try {
-      for (const order of queue) {
+      const pending = queueRef.current.filter((o) => o.syncState === 'pending').reverse();
+      for (const order of pending) {
+        if (!order.request) patchQueued(order.localId, (o) => ({ ...o, request: buildRequest(o, branchId) }));
+        const current = queueRef.current.find((o) => o.localId === order.localId) ?? order;
         try {
-          const confirmed = await deviceService.placeOrder(order, { branchId, cashierName });
+          const confirmed = await deviceService.placeOrder(current, { branchId, cashierName });
           updateQueue((cur) => cur.filter((o) => o.localId !== order.localId));
           setServerOrders((cur) => [confirmed, ...cur.filter((o) => o.saleId !== confirmed.saleId)]);
         } catch (error) {
-          if (isNetworkFailure(error)) break; // still offline; try again later
-          /* Refused for good (e.g. an item no longer sold). It stays in the
-             queue, visible, for the manager to settle from the web. */
+          if (isFinalRefusal(error)) {
+            patchQueued(order.localId, (o) => ({
+              ...o,
+              syncState: 'failed',
+              issue: {
+                issueId: null,
+                status: 'unreported',
+                errorCode: error.code,
+                errorMessage: error.message,
+                occurredAt: new Date().toISOString(),
+                note: null,
+              },
+            }));
+            continue;
+          }
+          /* Offline, or a session to renew: the rest wait for the next sync. */
+          reachable = !isNetworkFailure(error);
+          break;
         }
       }
-      await reloadOrders();
+      if (!reachable) return;
+
+      for (const order of queueRef.current.filter((o) => o.syncState === 'failed' && !o.issue?.issueId)) {
+        try {
+          const reported = await deviceService.reportIssue(order, branchId);
+          patchQueued(order.localId, (o) => ({
+            ...o,
+            issue: { ...o.issue!, issueId: reported.issueId, status: reported.status === 'posted' || reported.status === 'refunded' ? reported.status : 'open' },
+          }));
+        } catch (error) {
+          if (isNetworkFailure(error)) return;
+          /* Refused or not available yet: it stays unreported and is tried
+             again on the next sync. */
+        }
+      }
+
+      const watched = queueRef.current.filter((o) => o.syncState === 'failed');
+      if (watched.length > 0) {
+        try {
+          const states = await deviceService.issueStates(watched.map((o) => o.localId));
+          for (const state of states) {
+            if (state.status === 'posted' && state.saleId) {
+              const local = queueRef.current.find((o) => o.localId === state.localId);
+              if (!local) continue;
+              let posted: DeviceOrder;
+              try {
+                posted = await deviceService.order(state.saleId, state.localId);
+              } catch {
+                posted = { ...local, id: state.invoiceNumber, saleId: state.saleId, synced: true, syncState: 'synced' };
+              }
+              posted = { ...posted, issue: { ...local.issue!, issueId: state.issueId, status: 'posted', note: state.note } };
+              updateQueue((cur) => cur.filter((o) => o.localId !== state.localId));
+              setServerOrders((cur) => [posted, ...cur.filter((o) => o.saleId !== posted.saleId)]);
+            } else if (state.status === 'refunded') {
+              patchQueued(state.localId, (o) => ({
+                ...o,
+                syncState: 'refunded',
+                issue: { ...o.issue!, issueId: state.issueId, status: 'refunded', note: state.note },
+              }));
+            } else {
+              patchQueued(state.localId, (o) => ({
+                ...o,
+                issue: { ...o.issue!, issueId: state.issueId, status: 'open' },
+              }));
+            }
+          }
+        } catch {
+          /* Asked again on the next sync. */
+        }
+      }
+
+      await refreshAll();
     } finally {
+      syncBusy.current = false;
       setSyncing(false);
     }
-  }, [queue, branchId, cashierName, updateQueue, reloadOrders]);
+  }, [branchId, cashierName, updateQueue, patchQueued, refreshAll]);
 
   /* Back online with orders waiting: send them without being asked. */
   useEffect(() => {
-    if (online && queue.length > 0 && signedIn && !syncing) void sync();
+    if (online && signedIn && queueRef.current.some((o) => o.syncState === 'pending' || o.syncState === 'failed')) void sync();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when connectivity returns
   }, [online, signedIn]);
+
+  /* Kept fresh without being asked (QA N06: Home showed 54-minute-old orders
+     while «متصل»): every two minutes while the till is on screen, and when it
+     comes back to the screen — unlocked, or switched back to. A resume within
+     twenty seconds of the last run is skipped. */
+  const syncRef = useRef(sync);
+  syncRef.current = sync;
+  useEffect(() => {
+    if (!ready) return;
+    const visible = () => typeof document === 'undefined' || document.visibilityState === 'visible';
+    const timer = window.setInterval(() => {
+      if (visible() && navigator.onLine) void syncRef.current();
+    }, REFRESH_EVERY_MS);
+    const resume = () => {
+      if (visible() && navigator.onLine && Date.now() - lastRun.current > 20_000) void syncRef.current();
+    };
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('focus', resume);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('focus', resume);
+    };
+  }, [ready]);
+
+  const print = useCallback((order: DeviceOrder) => deviceService.print(order, { branchName }), [branchName]);
 
   const value: DeviceContextValue = {
     t,
@@ -370,8 +630,10 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     setConfirmPayment,
     signedIn,
     userName,
+    branchId,
     branchName,
     signOut: auth.signOut,
+    canOpenDrawer,
     items,
     categories,
     catalogState,
@@ -390,7 +652,11 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     syncing,
     lastSync,
     online,
-    pendingCount: queue.length,
+    pendingCount: queue.filter((o) => o.syncState === 'pending').length,
+    failedCount: queue.filter((o) => o.syncState === 'failed').length,
+    refreshTick,
+    refreshAll,
+    print,
   };
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

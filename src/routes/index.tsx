@@ -155,4 +155,19 @@ export const router = createBrowserRouter([
       },
     ],
   },
-]);
+],
+  {
+    /* Opt into the v7 behaviour now. Without these React Router logs a
+       "future flag" warning for each on every load, including in the
+       production build, and the upgrade would change behaviour unannounced.
+       No route here resolves a relative link from inside a splat route, so
+       v7_relativeSplatPath changes nothing today. */
+    future: {
+      v7_relativeSplatPath: true,
+      v7_fetcherPersist: true,
+      v7_normalizeFormMethod: true,
+      v7_partialHydration: true,
+      v7_skipActionErrorRevalidation: true,
+    },
+  },
+);

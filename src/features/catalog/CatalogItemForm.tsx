@@ -7,12 +7,14 @@ import {
   FormField,
   Input,
   PriceInput,
+  moneyFieldProblem,
   Select,
   Switch,
   Textarea,
 } from '@/components/ui';
 import { cn } from '@/lib/cn';
-import { formatPercent, fromMinorUnits, toMinorUnits } from '@/lib/format';
+import { formatNumber, formatPercent, fromMinorUnits, toMinorUnits } from '@/lib/format';
+import { MAX_QUANTITY, focusFirstInvalid, quantityProblem } from '@/lib/limits';
 import { useI18n, useTranslation } from '@/i18n';
 import { grossMarginOf, isProduct } from '@/types/catalog';
 import type { PrintGroup } from '@/types/printing';
@@ -229,11 +231,40 @@ export function CatalogItemForm({
     [categories, form.kind, language, t],
   );
 
+  /** A quantity's problem in words, or undefined when it is fine. */
+  function quantityMessage(value: string): string | undefined {
+    const problem = quantityProblem(value);
+    if (problem === 'negative') return t('moneyInput.negative');
+    if (problem === 'tooLarge') {
+      return t('moneyInput.quantityTooLarge', { max: formatNumber(MAX_QUANTITY, { language }) });
+    }
+    return undefined;
+  }
+
   async function handleSubmit() {
     /* The field is marked required; say so before the round trip. The server
        refuses it too (fieldErrors.sku), so this is a courtesy, not the rule. */
     if (form.kind === 'product' && form.sku.trim() === '') {
       setErrors({ sku: t('catalog.form.skuRequired') });
+      return;
+    }
+
+    /* Price and cost: negative or above 1,000,000.00 SAR. The money fields
+       already say which, under themselves; this only stops the save. */
+    const quantityErrors: Record<string, string> = {};
+    if (form.kind === 'product' && form.trackInventory) {
+      const stock = quantityMessage(form.stockQuantity);
+      const minimum = quantityMessage(form.minStockLevel);
+      if (stock) quantityErrors.stockQuantity = stock;
+      if (minimum) quantityErrors.minStockLevel = minimum;
+    }
+    if (
+      moneyFieldProblem(form.price) !== null ||
+      moneyFieldProblem(form.cost) !== null ||
+      Object.keys(quantityErrors).length > 0
+    ) {
+      setErrors(quantityErrors);
+      requestAnimationFrame(() => focusFirstInvalid());
       return;
     }
 
@@ -457,10 +488,11 @@ export function CatalogItemForm({
 
               {form.trackInventory && (
                 <div className="mt-4 grid gap-4 border-t border-ink-200 pt-4 sm:grid-cols-2">
-                  <FormField label={t('catalog.form.openingStock')}>
+                  <FormField label={t('catalog.form.openingStock')} error={errors.stockQuantity}>
                     <Input
                       type="number"
                       min="0"
+                      max={MAX_QUANTITY}
                       dir="ltr"
                       className="tabular text-start"
                       value={form.stockQuantity}
@@ -468,10 +500,11 @@ export function CatalogItemForm({
                     />
                   </FormField>
 
-                  <FormField label={t('catalog.form.minStockLevel')}>
+                  <FormField label={t('catalog.form.minStockLevel')} error={errors.minStockLevel}>
                     <Input
                       type="number"
                       min="0"
+                      max={MAX_QUANTITY}
                       dir="ltr"
                       className="tabular text-start"
                       value={form.minStockLevel}

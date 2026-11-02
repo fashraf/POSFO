@@ -10,7 +10,40 @@ import Orders from './screens/Orders';
 import Settings from './screens/Settings';
 import { Nav, type Tab } from './components/ui';
 import { useAuth } from '@/features/auth/context/AuthContext';
+import { callNative, isNativeApp } from '@/lib/nativeApp';
 import './device.css';
+
+/**
+ * The offline shell (public/sw.js): lets the till start with no internet
+ * (QA N17). Registered here, so only the handheld screens install it — the
+ * web app in an office browser is unaffected — and only in a production
+ * build, where the files have the hashed names the worker relies on.
+ *
+ * Once it is active the page hands it the files it already loaded (they were
+ * fetched before the worker existed), then tells the app the till is cached,
+ * so the app retries quietly on a failed start instead of showing its
+ * offline page.
+ */
+let shellRegistered = false;
+function registerOfflineShell() {
+  if (shellRegistered || !import.meta.env.PROD || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+  shellRegistered = true;
+  navigator.serviceWorker
+    .register('/sw.js')
+    .then(() => navigator.serviceWorker.ready)
+    .then((registration) => {
+      const urls = performance
+        .getEntriesByType('resource')
+        .map((entry) => entry.name)
+        .filter((name) => name.startsWith(`${window.location.origin}/assets/`));
+      registration.active?.postMessage({ type: 'cache-urls', urls });
+      if (isNativeApp()) callNative({ type: 'shellCached' }).catch(() => undefined);
+    })
+    .catch(() => {
+      /* No worker (an http:// server that is not localhost cannot have one):
+         the till still works online, as before. */
+    });
+}
 
 /**
  * The handheld application: order taking and billing only. Everything else —
@@ -83,6 +116,7 @@ function Shell() {
 }
 
 export default function DeviceApp() {
+  registerOfflineShell();
   return (
     <DeviceProvider>
       <Shell />

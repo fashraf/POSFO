@@ -1,4 +1,5 @@
-import { api } from '@/services/apiClient';
+import { api, refreshSession } from '@/services/apiClient';
+import { HttpError } from '@/services/http';
 import { tokenStore } from '@/services/tokenStore';
 import type {
   AuthSession,
@@ -105,20 +106,50 @@ function toSession(user: SessionResponse['user']): AuthSession {
   };
 }
 
+/** Kept beside the refresh token, for a restart without network. */
+function remember(session: AuthSession): AuthSession {
+  tokenStore.saveProfile(session);
+  return session;
+}
+
 export const apiAuthService = {
   /**
    * Restore a session on page load.
    *
-   * The access token lives in memory, so every refresh lands here. Returning
-   * null means "sign in again", which is a normal outcome rather than an error.
+   * The access token lives in memory, so every reload lands here with only a
+   * refresh token. The order matters:
+   *
+   *  1. inside the app, bring the refresh token back from the phone's secure
+   *     store first (a restart empties the WebView's sessionStorage — N05);
+   *  2. refresh, then ask /api/auth/me — never /me first, which with no access
+   *     token is certain to fail (N12);
+   *  3. a refresh the server refused ends the session; no answer at all (no
+   *     network, server down) keeps it, with the profile saved at sign-in, so
+   *     a till that starts offline can still sell (N17).
+   *
+   * Returning null means "sign in again", which is a normal outcome rather
+   * than an error.
    */
   async restore(): Promise<AuthSession | null> {
+    await tokenStore.hydrate();
     if (!tokenStore.getRefreshToken()) return null;
+
+    const offline = (): AuthSession | null => tokenStore.loadProfile<AuthSession>();
+
+    if (!tokenStore.getAccessToken()) {
+      const outcome = await refreshSession();
+      if (outcome === 'rejected') {
+        tokenStore.clear();
+        return null;
+      }
+      if (outcome === 'offline') return offline();
+    }
 
     try {
       const user = await api.get<SessionResponse['user']>('/api/auth/me');
-      return toSession(user);
-    } catch {
+      return remember(toSession(user));
+    } catch (error) {
+      if (error instanceof HttpError && (error.status === 0 || error.status >= 500)) return offline();
       tokenStore.clear();
       return null;
     }
@@ -148,7 +179,7 @@ export const apiAuthService = {
     if (isSession(response)) {
       tokenStore.setSession(response.accessToken, response.expiresAtUtc, response.refreshToken);
       pendingChallengeId = null;
-      return toSession(response.user);
+      return remember(toSession(response.user));
     }
 
     pendingChallengeId = response.challengeId;
@@ -183,7 +214,7 @@ export const apiAuthService = {
     pendingChallengeId = null;
     tokenStore.setSession(session.accessToken, session.expiresAtUtc, session.refreshToken);
 
-    return toSession(session.user);
+    return remember(toSession(session.user));
   },
 
   /**

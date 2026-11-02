@@ -45,6 +45,7 @@ export type PermissionKey =
   | 'sales.void'
   | 'sales.reprint'
   | 'sales.refund'
+  | 'sales.resolve_offline'
   | 'products.view'
   | 'products.create'
   | 'products.edit'
@@ -138,6 +139,7 @@ export type PermissionAction =
   | 'ledger'
   | 'reverse'
   | 'open_drawer'
+  | 'resolve_offline'
   | 'update'
   | 'refund'
   | 'restock'
@@ -185,6 +187,12 @@ export const PERMISSIONS: PermissionDefinition[] = [
   { key: 'sales.refund', module: 'sales', action: 'refund', sensitivity: 'financial' },
   { key: 'sales.void', module: 'sales', action: 'void', sensitivity: 'financial' },
   { key: 'sales.reprint', module: 'sales', action: 'reprint', sensitivity: null },
+  {
+    key: 'sales.resolve_offline',
+    module: 'sales',
+    action: 'resolve_offline',
+    sensitivity: 'financial',
+  },
 
   { key: 'products.view', module: 'products', action: 'view', sensitivity: null },
   { key: 'products.create', module: 'products', action: 'create', sensitivity: null },

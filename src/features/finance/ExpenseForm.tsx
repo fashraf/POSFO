@@ -10,6 +10,7 @@ import {
   Input,
   Modal,
   PriceInput,
+  moneyFieldProblem,
   SearchableSelect,
   Textarea,
 } from '@/components/ui';
@@ -95,7 +96,11 @@ export function ExpenseForm({ open, onClose, categories, onSubmit }: ExpenseForm
     language === 'ar' ? record.nameAr : record.nameEn;
 
   const valid =
-    description.trim() !== '' && categoryId !== null && totalH > 0 && dateError === null;
+    description.trim() !== '' &&
+    categoryId !== null &&
+    totalH > 0 &&
+    dateError === null &&
+    moneyFieldProblem(amount) === null;
 
   async function submit() {
     setBusy(true);

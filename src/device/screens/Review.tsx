@@ -1,13 +1,16 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useDevice } from '../state/store';
-import { OrderRefused, type DeviceOrder, type PayMethod } from '../state/service';
+import { deviceService, OrderRefused, type DeviceOrder, type PayMethod } from '../state/service';
 import { Money, Sheet, Stepper } from '../components/ui';
 
 const METHODS: PayMethod[] = ['cash', 'card', 'both'];
 
 /** Quantities, the breakdown, and payment. */
 export default function Review({ onBack, onPlaced }: { onBack: () => void; onPlaced: (order: DeviceOrder) => void }) {
-  const { t, lang, lines, setQty, clear, totals, discount, placeOrder, confirmPayment, reloadCatalog } = useDevice();
+  const {
+    t, lang, lines, setQty, clear, totals, discount, placeOrder, confirmPayment, reloadCatalog,
+    branchId, canOpenDrawer, online,
+  } = useDevice();
 
   const [method, setMethod] = useState<PayMethod>('cash');
   const [cashIn, setCashIn] = useState('');
@@ -15,6 +18,59 @@ export default function Review({ onBack, onPlaced }: { onBack: () => void; onPla
   const [asking, setAsking] = useState<'clear' | 'confirm' | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  /* The stepper's + at the stock limit says why nothing happened, as the
+     item grid does (QA N22). */
+  const changeQty = (id: string, qty: number) => {
+    if (setQty(id, qty) === 'out_of_stock') {
+      setNotice(t.outOfStock);
+      window.setTimeout(() => setNotice(''), 2500);
+    }
+  };
+
+  /*
+   * The cash drawer. The server refuses a cash sale while the branch's drawer
+   * is closed (422 drawer_closed — QA N10). Checked when this screen opens so
+   * the cashier hears it before taking the money, not after; a manager or
+   * owner (pos.open_drawer) can open it from here. Card needs no drawer.
+   * Null: not known (offline, or the check is not allowed) — nothing is said.
+   */
+  const [drawerOpen, setDrawerOpen] = useState<boolean | null>(null);
+  const [openingDrawer, setOpeningDrawer] = useState(false);
+  const [openingCash, setOpeningCash] = useState('');
+  const [drawerBusy, setDrawerBusy] = useState(false);
+  const [drawerError, setDrawerError] = useState('');
+  const [drawerNote, setDrawerNote] = useState('');
+  useEffect(() => {
+    if (!online) return;
+    let live = true;
+    void deviceService.drawerOpen(branchId).then((open) => {
+      if (live) setDrawerOpen(open);
+    });
+    return () => {
+      live = false;
+    };
+  }, [branchId, online]);
+  const drawerBlocksCash = drawerOpen === false && method !== 'card';
+
+  const openDrawer = async () => {
+    if (!branchId) return;
+    setDrawerBusy(true);
+    setDrawerError('');
+    try {
+      await deviceService.openDrawer(branchId, toH(openingCash));
+      setDrawerOpen(true);
+      setOpeningDrawer(false);
+      setOpeningCash('');
+      setError('');
+      setDrawerNote(t.drawerOpened);
+    } catch (err) {
+      setDrawerError(err instanceof Error && err.message ? err.message : t.placeFailed);
+    } finally {
+      setDrawerBusy(false);
+    }
+  };
 
   /* Parsed only when read. The field holds a plain string while typing —
      reformatting mid-entry is what makes amount inputs unusable. */
@@ -52,6 +108,10 @@ export default function Review({ onBack, onPlaced }: { onBack: () => void; onPla
         setError(t.pricesUpdated);
       } else if (err instanceof OrderRefused && err.code.startsWith('discount')) {
         setError(t.discountRemoved);
+      } else if (err instanceof OrderRefused && err.code === 'drawer_closed') {
+        /* Nothing was taken. The drawer banner below says what to do. */
+        setDrawerOpen(false);
+        setDrawerNote('');
       } else {
         setError(err instanceof Error && err.message ? `${t.placeFailed}: ${err.message}` : t.placeFailed);
       }
@@ -88,7 +148,7 @@ export default function Review({ onBack, onPlaced }: { onBack: () => void; onPla
               <Money halalas={l.priceH * l.qty} className="nz-item-price" />
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBlockStart: 7 }}>
-              <Stepper qty={l.qty} onChange={(n) => setQty(l.id, n)} max={l.stock} />
+              <Stepper qty={l.qty} onChange={(n) => changeQty(l.id, n)} max={l.stock} />
               <span style={{ color: 'var(--nz-text-3)' }}>
                 <Money halalas={l.priceH} /> {lang === 'ar' ? 'للوحدة' : 'each'}
               </span>
@@ -208,6 +268,35 @@ export default function Review({ onBack, onPlaced }: { onBack: () => void; onPla
         )}
       </div>
 
+      {notice && (
+        <p className="nz-err" role="alert" style={{ margin: '0 12px 6px' }}>
+          {notice}
+        </p>
+      )}
+
+      {/* Drawer closed and paying cash: the reason, and the way out. */}
+      {drawerBlocksCash && (
+        <div style={{ margin: '0 12px 6px' }}>
+          <p className="nz-err" role="alert">
+            {canOpenDrawer ? t.drawerClosedCan : t.drawerClosedAsk}
+          </p>
+          {canOpenDrawer && (
+            <button
+              className="nz-btn nz-btn-ghost nz-btn-sm"
+              style={{ width: 'auto', marginBlockStart: 6 }}
+              onClick={() => setOpeningDrawer(true)}
+            >
+              {t.openDrawer}
+            </button>
+          )}
+        </div>
+      )}
+      {drawerNote && !drawerBlocksCash && (
+        <p role="status" style={{ margin: '0 12px 6px', color: 'var(--nz-success)' }}>
+          {drawerNote}
+        </p>
+      )}
+
       {error && (
         <p className="nz-err" role="alert" style={{ margin: '0 12px 6px' }}>
           {error}
@@ -225,6 +314,35 @@ export default function Review({ onBack, onPlaced }: { onBack: () => void; onPla
           <Money halalas={totals.totalH} />
         </button>
       </div>
+
+      {openingDrawer && (
+        <Sheet title={t.openDrawer} onClose={() => setOpeningDrawer(false)}>
+          <label className="nz-label" htmlFor="nz-opening">{t.openingCash}</label>
+          <input
+            id="nz-opening"
+            className="nz-input nz-amt"
+            value={openingCash}
+            onChange={(e) => setOpeningCash(e.target.value)}
+            inputMode="decimal"
+            dir="ltr"
+            placeholder="0.00"
+            autoFocus
+          />
+          {drawerError && (
+            <p className="nz-err" role="alert">
+              {drawerError}
+            </p>
+          )}
+          <div className="nz-halves" style={{ marginBlockStart: 14 }}>
+            <button className="nz-btn nz-btn-ghost" onClick={() => setOpeningDrawer(false)}>
+              {t.cancel}
+            </button>
+            <button className="nz-btn" disabled={drawerBusy || !branchId} onClick={() => void openDrawer()}>
+              {drawerBusy ? t.opening : t.openDrawer}
+            </button>
+          </div>
+        </Sheet>
+      )}
 
       {asking === 'clear' && (
         <Sheet title={t.clearOrder} onClose={() => setAsking(null)}>

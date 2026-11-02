@@ -6,6 +6,7 @@ export type NotificationKind =
   | 'recurring_due'
   | 'cash_drawer'
   | 'kitchen_delay'
+  | 'offline_sale_failed'
   | 'shift'
   | 'system';
 

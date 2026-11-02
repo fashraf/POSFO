@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useDevice } from '../state/store';
 import { deviceService } from '../state/service';
-import { Money, Pill, Status, orderStatusPill } from '../components/ui';
-import { useSession } from '@/contexts/SessionContext';
+import { Money, NetOfReturns, OrderTitle, Pill, PullRefresh, Status, methodLabel, orderStatusPill, syncPill } from '../components/ui';
 
 interface Summary {
   salesH: number;
@@ -18,13 +17,13 @@ interface Summary {
  * dashboard on a five-inch screen.
  */
 export default function Home({ onNewOrder, onOrders }: { onNewOrder: () => void; onOrders: () => void }) {
-  const { t, lang, userName, branchName, orders, pendingCount } = useDevice();
-  const session = useSession();
-  const branchId = session.activeBranch?.id ?? null;
+  const { t, lang, userName, branchId, branchName, orders, pendingCount, failedCount, refreshTick, sync, online } = useDevice();
 
   const [summary, setSummary] = useState<Summary | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
 
+  /* The last figures stay on screen while new ones load, and when they cannot
+     (offline): a dash where a number just was reads as "no sales". */
   const load = useCallback(async () => {
     setState('loading');
     try {
@@ -35,11 +34,11 @@ export default function Home({ onNewOrder, onOrders }: { onNewOrder: () => void;
     }
   }, [branchId]);
 
-  /* Refreshed whenever the order list changes, so a sale just taken shows up
-     in the figures when the cashier comes back here. */
+  /* Re-read on every refresh the store makes (the two-minute timer, a resume,
+     a sync, a sale) and when the order list changes. */
   useEffect(() => {
     void load();
-  }, [load, orders.length]);
+  }, [load, orders.length, refreshTick]);
 
   const recent = orders.slice(0, 5);
   const locale = lang === 'ar' ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-GB';
@@ -51,7 +50,14 @@ export default function Home({ onNewOrder, onOrders }: { onNewOrder: () => void;
         <Status />
       </header>
 
-      <div className="nz-body" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 11 }}>
+      {/* Pull down to refresh: the queue, catalog, orders and these figures. */}
+      <PullRefresh
+        onRefresh={async () => {
+          if (online) await sync();
+          await load();
+        }}
+        style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 11 }}
+      >
         <div>
           <p style={{ fontSize: 'var(--nz-size-lg)', fontWeight: 800 }}>{userName}</p>
           {branchName && <p style={{ color: 'var(--nz-text-2)' }}>{branchName}</p>}
@@ -91,6 +97,11 @@ export default function Home({ onNewOrder, onOrders }: { onNewOrder: () => void;
               {t.pendingOrders}: <span className="nz-amt">{pendingCount}</span>
             </p>
           )}
+          {failedCount > 0 && (
+            <p style={{ marginBlockStart: 5, color: 'var(--nz-danger)', fontWeight: 600 }}>
+              {t.failedOrders}: <span className="nz-amt">{failedCount}</span>
+            </p>
+          )}
         </section>
 
         <section className="nz-card" style={{ padding: 0 }}>
@@ -115,7 +126,7 @@ export default function Home({ onNewOrder, onOrders }: { onNewOrder: () => void;
               style={{ padding: '9px 13px', borderBlockEnd: i < recent.length - 1 ? '1px dotted var(--nz-line)' : 0 }}
             >
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 9 }}>
-                <span className="nz-amt" style={{ fontWeight: 700 }}>#{o.id ?? o.localId.slice(0, 8)}</span>
+                <OrderTitle order={o} />
                 <span className="nz-amt" style={{ color: 'var(--nz-text-3)' }}>
                   {new Date(o.at).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}
                 </span>
@@ -123,10 +134,15 @@ export default function Home({ onNewOrder, onOrders }: { onNewOrder: () => void;
                 <Money halalas={o.totalH} className="nz-item-price" />
               </div>
               <div style={{ display: 'flex', gap: 6, marginBlockStart: 5, flexWrap: 'wrap' }}>
-                <Pill tone="mute">{t[o.payment.method]}</Pill>
+                <Pill tone="mute">{methodLabel(o.payment.method, t)}</Pill>
                 {orderStatusPill(o, t)}
-                {!o.synced && <Pill tone="warn">{t.pending}</Pill>}
+                {!o.synced && syncPill(o, t)}
               </div>
+              {o.returnedH ? (
+                <div style={{ marginBlockStart: 4 }}>
+                  <NetOfReturns order={o} />
+                </div>
+              ) : null}
             </div>
           ))}
 
@@ -134,7 +150,7 @@ export default function Home({ onNewOrder, onOrders }: { onNewOrder: () => void;
             <p style={{ padding: '9px 13px 14px', color: 'var(--nz-text-3)' }}>{t.noOrdersHint}</p>
           )}
         </section>
-      </div>
+      </PullRefresh>
 
       <div className="nz-foot">
         <button className="nz-btn nz-btn-order" onClick={onNewOrder}>

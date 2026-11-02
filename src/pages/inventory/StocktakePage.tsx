@@ -27,9 +27,10 @@ import {
 } from '@/components/ui';
 import { useSession } from '@/contexts/SessionContext';
 import { useToast } from '@/contexts/ToastContext';
-import { useI18n, useTranslation } from '@/i18n';
+import { useCountLabel, useI18n, useTranslation } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatCurrency, formatNumber } from '@/lib/format';
+import { MAX_QUANTITY } from '@/lib/limits';
 import { safeCall } from '@/services';
 import { stocktakeService, type StocktakeSheetLine } from '@/services/stocktakeService';
 
@@ -57,6 +58,7 @@ function sameQuantity(a: number, b: number): boolean {
  */
 export default function StocktakePage() {
   const { t } = useTranslation();
+  const countLabel = useCountLabel();
   const { language } = useI18n();
   const toast = useToast();
   const { can, user, branches, activeBranch } = useSession();
@@ -124,7 +126,7 @@ export default function StocktakePage() {
           counted,
           difference,
           valueH: Math.round(difference * line.costH),
-          invalid: counted !== null && counted < 0,
+          invalid: counted !== null && (counted < 0 || counted > MAX_QUANTITY),
         };
       }),
     [sheet, counts],
@@ -166,7 +168,7 @@ export default function StocktakePage() {
       toast.success(
         t('stocktake.posted', { reference: result.data.reference }),
         t('stocktake.postedDescription', {
-          count: formatNumber(result.data.changedLines, { language }),
+          items: countLabel('item', result.data.changedLines),
         }),
       );
       setLastReference(result.data.reference);
@@ -359,7 +361,7 @@ export default function StocktakePage() {
         open={reviewing}
         title={t('stocktake.reviewTitle')}
         description={t('stocktake.reviewDescription', {
-          count: formatNumber(changed.length, { language }),
+          items: countLabel('item', changed.length),
           value: formatCurrency(surplusH - shrinkageH, { language }),
         })}
         confirmLabel={t('stocktake.post')}

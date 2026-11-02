@@ -1,10 +1,28 @@
 import type { ReactNode } from 'react';
 import type { PaperSize } from '@/types/company';
-import { callNative, isNativeApp, pageCss } from '@/lib/nativeApp';
+import { callNative, isNativeApp, pageCss, PRINT_CANCELLED } from '@/lib/nativeApp';
 import { apiPrintGroupService } from './apiCatalogService';
 
 /** Print groups, from the API (see apiCatalogService.ts). */
 export const printGroupService = apiPrintGroupService;
+
+/**
+ * The cashier closed the phone's print dialog without printing.
+ *
+ * Thrown rather than returned so no caller can mistake it for printed — the
+ * till used to say «تمت الطباعة» after a cancelled dialog (QA N19). Its
+ * message is already a sentence in the page's language.
+ */
+export class PrintCancelledError extends Error {
+  constructor() {
+    super(
+      typeof document !== 'undefined' && document.documentElement.lang === 'en'
+        ? 'Printing was cancelled.'
+        : 'أُلغيت الطباعة.',
+    );
+    this.name = 'PrintCancelledError';
+  }
+}
 
 /** What the print host shows; null clears it. */
 export interface PrintJob {
@@ -96,6 +114,10 @@ export const printService = {
           title: document.title,
           baseUrl: window.location.origin,
         });
+      } catch (error) {
+        /* The app says exactly what happened: printed, cancelled, or why not. */
+        if (error instanceof Error && error.message === PRINT_CANCELLED) throw new PrintCancelledError();
+        throw error;
       } finally {
         showJob(null);
       }

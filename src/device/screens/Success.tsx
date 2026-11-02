@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useDevice } from '../state/store';
-import { deviceService, type DeviceOrder } from '../state/service';
-import { Money, Pill } from '../components/ui';
+import type { DeviceOrder } from '../state/service';
+import { ItemCount, Money, OrderTitle, Pill, methodLabel, syncPill } from '../components/ui';
 
 /**
  * The order is done. Confirm it, print it, start the next one.
@@ -19,31 +19,37 @@ export default function Success({
   onNewOrder: () => void;
   onViewOrder: () => void;
 }) {
-  const { t, lang, autoPrint } = useDevice();
+  const { t, lang, autoPrint, print: printOrder } = useDevice();
   const [printing, setPrinting] = useState(false);
   const [printed, setPrinted] = useState(false);
+  const [cancelled, setCancelled] = useState(false);
   const [printError, setPrintError] = useState('');
   const tried = useRef(false);
 
+  /* «تمت الطباعة» only on a real success. A dialog the cashier closed says
+     «أُلغيت الطباعة» (QA N19); anything else says why, with a retry. */
   const print = async () => {
     setPrinting(true);
     setPrintError('');
-    const result = await deviceService.print(order);
+    setCancelled(false);
+    const result = await printOrder(order);
     if (result.ok) setPrinted(true);
+    else if (result.cancelled) setCancelled(true);
     else setPrintError(result.message || t.printFailed);
     setPrinting(false);
   };
 
-  /* Printed once automatically when the setting is on, and only once the
-     server has the sale — the receipt carries its invoice number. The ref
-     stops a re-render from sending a second copy to the roll. */
+  /* Printed once automatically when the setting is on. An order the server
+     has prints its tax invoice; one taken offline prints the provisional
+     receipt, which says it is not one (QA N21) — the customer still leaves
+     with paper. The ref stops a re-render from sending a second copy. */
   useEffect(() => {
-    if (autoPrint && order.synced && !tried.current) {
+    if (autoPrint && !tried.current) {
       tried.current = true;
       void print();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per order
-  }, [autoPrint, order.synced]);
+  }, [autoPrint]);
 
   const when = new Date(order.at).toLocaleString(lang === 'ar' ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-GB', {
     day: '2-digit',
@@ -54,12 +60,12 @@ export default function Success({
   });
 
   const rows: [string, ReactNode][] = [
-    [t.items, <span className="nz-amt">{order.count}</span>],
+    [t.items, <ItemCount n={order.count} />],
     [t.subtotal, <Money halalas={order.subtotalH} />],
     ...(order.discountH > 0 ? ([[t.discount, <Money halalas={-order.discountH} />]] as [string, ReactNode][]) : []),
     [t.vat, <Money halalas={order.vatH} />],
     [t.total, <Money halalas={order.totalH} />],
-    [t.paymentMethod, t[order.payment.method]],
+    [t.paymentMethod, methodLabel(order.payment.method, t)],
     ...(order.payment.cardH ? ([[t.cardAmount, <Money halalas={order.payment.cardH} />]] as [string, ReactNode][]) : []),
     ...(order.payment.cashH ? ([[t.cashReceived, <Money halalas={order.payment.cashH} />]] as [string, ReactNode][]) : []),
     ...(order.payment.changeH ? ([[t.changeDue, <Money halalas={order.payment.changeH} />]] as [string, ReactNode][]) : []),
@@ -76,15 +82,23 @@ export default function Success({
         </svg>
         <p style={{ fontSize: 'var(--nz-size-xl)', fontWeight: 800 }}>{t.orderSuccessful}</p>
         <p style={{ fontWeight: 700, marginBlockStart: 5 }}>
-          {t.orderNumber} <span className="nz-amt">#{order.id ?? order.localId.slice(0, 8)}</span>
+          {order.id ? (
+            <>
+              {t.orderNumber} <OrderTitle order={order} />
+            </>
+          ) : (
+            <OrderTitle order={order} />
+          )}
         </p>
+        {/* No invoice yet: said in words, not dressed as an invoice number. */}
+        {!order.id && <p style={{ color: 'var(--nz-warning)', fontWeight: 600, marginBlockStart: 3 }}>{t.provisionalLong}</p>}
         <p style={{ color: 'var(--nz-text-2)' }}>{when}</p>
 
         {/* Paid and synced are different facts. An order can be fully paid and
             still waiting to reach the server. */}
         <div style={{ display: 'flex', gap: 7, justifyContent: 'center', marginBlockStart: 9 }}>
           <Pill tone="ok">{t.paid}</Pill>
-          <Pill tone={order.synced ? 'ok' : 'warn'}>{order.synced ? t.synced : t.pending}</Pill>
+          {syncPill(order, t)}
         </div>
       </div>
 
@@ -102,6 +116,11 @@ export default function Success({
         ))}
       </div>
 
+      {cancelled && (
+        <p role="status" style={{ marginBlockEnd: 9, color: 'var(--nz-text-2)' }}>
+          {t.printCancelled}
+        </p>
+      )}
       {printError && (
         <p className="nz-err" role="alert" style={{ marginBlockEnd: 9 }}>
           {printError}
@@ -109,8 +128,16 @@ export default function Success({
       )}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginBlockStart: 'auto' }}>
-        <button className="nz-btn nz-btn-ghost" onClick={() => void print()} disabled={printing || !order.synced}>
-          {printing ? t.printing : printError ? t.retryPrint : printed ? `✓ ${t.printed}` : t.printReceipt}
+        <button className="nz-btn nz-btn-ghost" onClick={() => void print()} disabled={printing}>
+          {printing
+            ? t.printing
+            : printError
+              ? t.retryPrint
+              : printed
+                ? `✓ ${t.printed}`
+                : order.id
+                  ? t.printReceipt
+                  : t.provisional}
         </button>
         <button className="nz-btn nz-btn-ghost" onClick={onViewOrder}>
           {t.viewOrder}

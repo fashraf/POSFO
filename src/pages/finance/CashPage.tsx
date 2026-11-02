@@ -11,6 +11,7 @@ import {
   FormField,
   LoadingState,
   Modal,
+  moneyFieldProblem,
   PageHeader,
   PriceInput,
   Table,
@@ -24,6 +25,7 @@ import {
 import { useSession } from '@/contexts/SessionContext';
 import { useToast } from '@/contexts/ToastContext';
 import { FinanceTabs } from '@/features/finance/FinanceTabs';
+import { OpenDrawerModal } from '@/features/finance/OpenDrawerModal';
 import { ScopeBanner } from '@/features/finance/ScopeBanner';
 import { useI18n, useTranslation } from '@/i18n';
 import { cn } from '@/lib/cn';
@@ -45,7 +47,6 @@ export default function CashPage() {
 
   const [opening, setOpening] = useState(false);
   const [closing, setClosing] = useState(false);
-  const [float, setFloat] = useState('');
   const [counted, setCounted] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -88,25 +89,29 @@ export default function CashPage() {
     void load();
   }, [load]);
 
-  async function open() {
-    setBusy(true);
-    const result = await safeCall(() =>
-      drawerService.open({
-        branchId: activeBranch?.id ?? null,
-        openingCashH: toMinorUnits(float || '0'),
-        openedBy: actor,
-      }),
-    );
-    setBusy(false);
+  /*
+   * Open the close dialog with a fresh expectation.
+   *
+   * The figure on the page was read when the page loaded; sales and expenses
+   * posted since then were missing from it, so the dialog showed a stale
+   * "expected" until a reload. It is asked for again on every open, and the
+   * dialog says so while it waits rather than showing the old number.
+   */
+  const [refreshing, setRefreshing] = useState(false);
 
-    if (result.ok) {
-      toast.success(t('cash.toast.opened'));
-      setOpening(false);
-      setFloat('');
-      await load();
-    } else {
-      toast.error(t('cash.toast.failed'), result.error.message);
-    }
+  async function openCloseDialog() {
+    if (!session) return;
+    setClosing(true);
+    setRefreshing(true);
+
+    const [expectationResult, takingsResult] = await Promise.all([
+      safeCall(() => drawerService.expectation(session)),
+      safeCall(() => drawerService.dayTakings(session)),
+    ]);
+
+    if (expectationResult.ok) setExpectation(expectationResult.data);
+    if (takingsResult.ok) setTakings(takingsResult.data);
+    setRefreshing(false);
   }
 
   async function close() {
@@ -137,7 +142,7 @@ export default function CashPage() {
   if (loading) return <LoadingState className="py-20" />;
 
   const countedH = toMinorUnits(counted || '0');
-  const varianceH = expectation ? countedH - expectation.expectedH : 0;
+  const varianceH = expectation && !refreshing ? countedH - expectation.expectedH : 0;
 
   const breakdown = expectation
     ? [
@@ -158,7 +163,7 @@ export default function CashPage() {
         description={t('cash.description')}
         actions={
           session ? (
-            <Button leadingIcon={<Lock />} onClick={() => setClosing(true)}>
+            <Button leadingIcon={<Lock />} onClick={() => void openCloseDialog()}>
               {t('cash.closeDrawer')}
             </Button>
           ) : (
@@ -301,33 +306,7 @@ export default function CashPage() {
       )}
 
       {/* Open */}
-      <Modal
-        open={opening}
-        onClose={() => setOpening(false)}
-        size="sm"
-        title={t('cash.openDrawer')}
-        dismissible={!busy}
-        footer={
-          <>
-            <Button variant="outline" onClick={() => setOpening(false)} disabled={busy}>
-              {t('common.cancel')}
-            </Button>
-            <Button onClick={open} loading={busy}>
-              {t('cash.openDrawer')}
-            </Button>
-          </>
-        }
-      >
-        <FormField label={t('cash.openingFloat')} required>
-          <PriceInput
-            inputSize="lg"
-            autoFocus
-            value={float}
-            onChange={(event) => setFloat(event.target.value)}
-            placeholder="0.00"
-          />
-        </FormField>
-      </Modal>
+      <OpenDrawerModal open={opening} onClose={() => setOpening(false)} onOpened={() => void load()} />
 
       {/* Close */}
       <Modal
@@ -341,7 +320,11 @@ export default function CashPage() {
             <Button variant="outline" onClick={() => setClosing(false)} disabled={busy}>
               {t('common.cancel')}
             </Button>
-            <Button onClick={close} loading={busy} disabled={counted === ''}>
+            <Button
+              onClick={close}
+              loading={busy}
+              disabled={counted === '' || refreshing || moneyFieldProblem(counted) !== null}
+            >
               {t('cash.closeDrawer')}
             </Button>
           </>
@@ -388,10 +371,16 @@ export default function CashPage() {
 
           <div className="flex items-center justify-between rounded-md bg-ink-50 px-3 py-2">
             <span className="text-sm text-ink-500">{t('cash.expected')}</span>
-            <CurrencyDisplay
-              amount={expectation?.expectedH ?? 0}
-              className="font-semibold text-ink-900"
-            />
+            {refreshing ? (
+              <span className="text-xs text-ink-400" role="status">
+                {t('common.loading')}…
+              </span>
+            ) : (
+              <CurrencyDisplay
+                amount={expectation?.expectedH ?? 0}
+                className="font-semibold text-ink-900"
+              />
+            )}
           </div>
 
           <FormField label={t('cash.counted')} required>
@@ -405,7 +394,7 @@ export default function CashPage() {
           </FormField>
 
           {/* The variance is stated plainly rather than buried after saving. */}
-          {counted !== '' && (
+          {counted !== '' && !refreshing && (
             <div
               className={cn(
                 'flex items-center justify-between rounded-md px-3 py-2.5',

@@ -1,13 +1,32 @@
 import { useMemo, useState } from 'react';
 import { useDevice } from '../state/store';
 import { deviceService, type DeviceOrder } from '../state/service';
-import { Money, Pill, Sheet, Status, orderStatusPill } from '../components/ui';
+import { provisionalRef } from '@/features/printing/ProvisionalReceipt';
+import {
+  ItemCount,
+  Money,
+  NetOfReturns,
+  OrderTitle,
+  Pill,
+  PullRefresh,
+  Sheet,
+  Status,
+  SyncProblem,
+  methodLabel,
+  orderStatusPill,
+  syncPill,
+} from '../components/ui';
+import type { PrintResult } from '../state/store';
 
 type DateFilter = 'all' | 'today' | 'yesterday' | 'week';
+/* Every way a sale can be paid, not only the three the phone takes: credit and
+   bank sales from the web till are in this list too (QA N18). `mixed` covers
+   cash + card and any other split. */
+type MethodFilter = 'all' | 'cash' | 'card' | 'credit' | 'bank' | 'mixed';
 interface Filters {
   date: DateFilter;
-  method: 'all' | 'cash' | 'card' | 'both';
-  status: 'all' | 'synced' | 'pending';
+  method: MethodFilter;
+  status: 'all' | 'synced' | 'pending' | 'failed';
 }
 
 const NO_FILTERS: Filters = { date: 'all', method: 'all', status: 'all' };
@@ -15,13 +34,13 @@ const DATES: DateFilter[] = ['all', 'today', 'yesterday', 'week'];
 
 /** The branch's recent orders, with anything still waiting to sync first. */
 export default function Orders({ onNewOrder }: { onNewOrder: () => void }) {
-  const { t, lang, orders, ordersState, reloadOrders } = useDevice();
+  const { t, lang, orders, ordersState, reloadOrders, sync, online, print: printOrder } = useDevice();
   const [q, setQ] = useState('');
   const [filtering, setFiltering] = useState(false);
   const [open, setOpen] = useState<DeviceOrder | null>(null);
   const [loadingLines, setLoadingLines] = useState(false);
   const [printing, setPrinting] = useState(false);
-  const [printed, setPrinted] = useState<{ ok: boolean; message?: string } | null>(null);
+  const [printed, setPrinted] = useState<PrintResult | null>(null);
 
   const [f, setF] = useState<Filters>(NO_FILTERS);
   const active = Object.values(f).filter((v) => v !== 'all').length;
@@ -41,12 +60,14 @@ export default function Orders({ onNewOrder }: { onNewOrder: () => void }) {
       if (f.date === 'yesterday' && day !== today - 864e5) return false;
       if (f.date === 'week' && day < today - 6 * 864e5) return false;
 
-      if (f.method !== 'all' && o.payment.method !== f.method) return false;
+      const method = o.payment.method === 'both' ? 'mixed' : o.payment.method;
+      if (f.method !== 'all' && method !== f.method) return false;
       if (f.status === 'synced' && !o.synced) return false;
-      if (f.status === 'pending' && o.synced) return false;
+      if (f.status === 'pending' && o.syncState !== 'pending') return false;
+      if (f.status === 'failed' && o.syncState !== 'failed' && o.syncState !== 'refunded') return false;
 
       if (!needle) return true;
-      const id = `${o.id ?? ''}${o.localId}`.toLowerCase();
+      const id = `${o.id ?? ''}${o.localId}${o.id ? '' : provisionalRef(o.localId)}`.toLowerCase();
       return id.includes(needle) || o.lines.some((l) => l.ar.toLowerCase().includes(needle) || l.en.toLowerCase().includes(needle));
     });
   }, [orders, q, f]);
@@ -98,11 +119,11 @@ export default function Orders({ onNewOrder }: { onNewOrder: () => void }) {
   const print = async (order: DeviceOrder) => {
     setPrinting(true);
     setPrinted(null);
-    setPrinted(await deviceService.print(order));
+    setPrinted(await printOrder(order));
     setPrinting(false);
   };
 
-  const methodLabel = (m: Filters['method']) => (m === 'all' ? t.all : t[m]);
+  const filterLabel = (m: MethodFilter) => (m === 'all' ? t.all : methodLabel(m, t));
 
   return (
     <>
@@ -134,7 +155,8 @@ export default function Orders({ onNewOrder }: { onNewOrder: () => void }) {
         </div>
       </div>
 
-      <div className="nz-body">
+      {/* Pull down to sync and read the list again. */}
+      <PullRefresh onRefresh={() => (online ? sync() : reloadOrders())}>
         {ordersState === 'loading' && orders.length === 0 && (
           <p style={{ padding: 32, textAlign: 'center', color: 'var(--nz-text-3)' }}>{t.loading}</p>
         )}
@@ -161,22 +183,28 @@ export default function Orders({ onNewOrder }: { onNewOrder: () => void }) {
               }}
             >
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 9 }}>
-                <span className="nz-amt" style={{ fontWeight: 700 }}>#{o.id ?? o.localId.slice(0, 8)}</span>
+                <OrderTitle order={o} />
                 <span className="nz-total-fill" />
                 <span className="nz-amt" style={{ color: 'var(--nz-text-3)' }}>{s.time}</span>
               </div>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 9, marginBlockStart: 3 }}>
                 <span style={{ color: 'var(--nz-text-2)' }}>
-                  <span className="nz-amt">{o.count}</span> {t.items}
+                  <ItemCount n={o.count} />
                 </span>
                 <span className="nz-total-fill" />
                 <Money halalas={o.totalH} className="nz-item-price" />
               </div>
+              {o.returnedH ? (
+                <div style={{ marginBlockStart: 3 }}>
+                  <NetOfReturns order={o} />
+                </div>
+              ) : null}
               <div style={{ display: 'flex', gap: 6, marginBlockStart: 7, flexWrap: 'wrap' }}>
-                <Pill tone="mute">{t[o.payment.method]}</Pill>
+                <Pill tone="mute">{methodLabel(o.payment.method, t)}</Pill>
                 {orderStatusPill(o, t)}
-                <Pill tone={o.synced ? 'ok' : 'warn'}>{o.synced ? t.synced : t.pending}</Pill>
+                {syncPill(o, t)}
               </div>
+              <SyncProblem order={o} />
             </button>
           );
         })}
@@ -199,7 +227,7 @@ export default function Orders({ onNewOrder }: { onNewOrder: () => void }) {
             </button>
           </div>
         )}
-      </div>
+      </PullRefresh>
 
       {filtering && (
         <Sheet title={t.filter} onClose={() => setFiltering(false)}>
@@ -213,13 +241,13 @@ export default function Orders({ onNewOrder }: { onNewOrder: () => void }) {
             label={t.paymentMethod}
             value={f.method}
             onChange={(v) => setF({ ...f, method: v })}
-            options={(['all', 'cash', 'card', 'both'] as const).map((m) => [m, methodLabel(m)])}
+            options={(['all', 'cash', 'card', 'credit', 'bank', 'mixed'] as const).map((m) => [m, filterLabel(m)])}
           />
           <FilterGroup
             label={t.status}
             value={f.status}
             onChange={(v) => setF({ ...f, status: v })}
-            options={[['all', t.all], ['synced', t.synced], ['pending', t.pending]]}
+            options={[['all', t.all], ['synced', t.synced], ['pending', t.pending], ['failed', t.failed]]}
           />
 
           <div className="nz-halves" style={{ marginBlockStart: 14 }}>
@@ -237,7 +265,10 @@ export default function Orders({ onNewOrder }: { onNewOrder: () => void }) {
         (() => {
           const s = stamp(open.at);
           return (
-            <Sheet title={<span className="nz-amt">#{open.id ?? open.localId.slice(0, 8)}</span>} onClose={() => setOpen(null)}>
+            <Sheet title={<OrderTitle order={open} />} onClose={() => setOpen(null)}>
+              {!open.id && (
+                <p style={{ marginBlockEnd: 9, color: 'var(--nz-warning)', fontWeight: 600 }}>{t.provisionalLong}</p>
+              )}
               {/* A table, not a list: name, quantity, unit cost, line total. */}
               <div style={{ display: 'flex', gap: 9, paddingBlockEnd: 5, borderBlockEnd: '1px solid var(--nz-line)', color: 'var(--nz-text-3)' }}>
                 <span style={{ flex: 1 }}>{t.item}</span>
@@ -252,7 +283,14 @@ export default function Orders({ onNewOrder }: { onNewOrder: () => void }) {
                 )}
                 {open.lines.map((l) => (
                   <div key={l.id} style={{ display: 'flex', gap: 9, paddingBlock: 6, borderBlockEnd: '1px dotted var(--nz-line)' }}>
-                    <span style={{ flex: 1, fontWeight: 700 }}>{lang === 'ar' ? l.ar : l.en}</span>
+                    <span style={{ flex: 1, fontWeight: 700 }}>
+                      {lang === 'ar' ? l.ar : l.en}
+                      {l.returnedQty ? (
+                        <span style={{ display: 'block', fontWeight: 500, color: 'var(--nz-warning)' }}>
+                          {t.returnedQty}: <span className="nz-amt">{l.returnedQty}</span>
+                        </span>
+                      ) : null}
+                    </span>
                     <span className="nz-amt" style={{ width: 34, textAlign: 'end' }}>{l.qty}</span>
                     <span style={{ width: 70, textAlign: 'end' }}>
                       <Money halalas={l.priceH} />
@@ -287,13 +325,28 @@ export default function Orders({ onNewOrder }: { onNewOrder: () => void }) {
                   <span className="nz-total-fill" />
                   <Money halalas={open.totalH} />
                 </div>
+                {open.returnedH ? (
+                  <>
+                    <div className="nz-total-row" style={{ color: 'var(--nz-warning)' }}>
+                      <span style={{ color: 'inherit' }}>{t.returnedAmount}</span>
+                      <span className="nz-total-fill" />
+                      <Money halalas={-open.returnedH} />
+                    </div>
+                    <div className="nz-total-row nz-total-grand">
+                      <span>{t.net}</span>
+                      <span className="nz-total-fill" />
+                      <Money halalas={Math.max(0, open.totalH - open.returnedH)} />
+                    </div>
+                  </>
+                ) : null}
               </div>
 
               <div style={{ display: 'flex', gap: 6, marginBlockStart: 11, flexWrap: 'wrap' }}>
                 {orderStatusPill(open, t)}
-                <Pill tone="mute">{t[open.payment.method]}</Pill>
-                <Pill tone={open.synced ? 'ok' : 'warn'}>{open.synced ? t.synced : t.pending}</Pill>
+                <Pill tone="mute">{methodLabel(open.payment.method, t)}</Pill>
+                {syncPill(open, t)}
               </div>
+              <SyncProblem order={open} />
 
               <p style={{ marginBlockStart: 9, color: 'var(--nz-text-2)' }}>
                 <span className="nz-amt" style={{ fontWeight: 700, color: 'var(--nz-text)' }}>{s.time}</span>
@@ -307,8 +360,8 @@ export default function Orders({ onNewOrder }: { onNewOrder: () => void }) {
               </p>
 
               {printed != null && (
-                <p style={{ marginBlockStart: 7, color: printed.ok ? 'var(--nz-success)' : 'var(--nz-danger)' }}>
-                  {printed.ok ? `✓ ${t.printed}` : printed.message || t.printFailed}
+                <p style={{ marginBlockStart: 7, color: printed.ok ? 'var(--nz-success)' : printed.cancelled ? 'var(--nz-text-2)' : 'var(--nz-danger)' }}>
+                  {printed.ok ? `✓ ${t.printed}` : printed.cancelled ? t.printCancelled : printed.message || t.printFailed}
                 </p>
               )}
 
@@ -316,8 +369,16 @@ export default function Orders({ onNewOrder }: { onNewOrder: () => void }) {
                 <button className="nz-btn nz-btn-ghost" onClick={() => setOpen(null)}>
                   {t.back}
                 </button>
-                <button className="nz-btn" onClick={() => void print(open)} disabled={printing || !open.saleId}>
-                  {printing ? t.printing : printed?.ok === false ? t.retryPrint : t.printReceipt}
+                {/* Without an invoice yet it prints the provisional receipt;
+                    after sync, the tax invoice. */}
+                <button className="nz-btn" onClick={() => void print(open)} disabled={printing}>
+                  {printing
+                    ? t.printing
+                    : printed?.ok === false && !printed.cancelled
+                      ? t.retryPrint
+                      : open.id
+                        ? t.printReceipt
+                        : t.provisional}
                 </button>
               </div>
             </Sheet>

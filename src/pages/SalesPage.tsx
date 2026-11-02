@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Receipt, RotateCcw, TrendingUp } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { CloudOff, Receipt, RotateCcw, TrendingUp } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -22,6 +22,9 @@ import {
   Select,
 } from '@/components/ui';
 import { SaleDetail } from '@/features/sales/SaleDetail';
+import { OfflineIssuesPanel } from '@/features/sales/OfflineIssuesPanel';
+import { offlineIssueService } from '@/services/offlineIssueService';
+import type { OfflineIssue } from '@/types/offlineIssues';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useSearchParamSeed } from '@/hooks/useSearchParamSeed';
 import { useDisclosure } from '@/hooks/useDisclosure';
@@ -57,8 +60,52 @@ export default function SalesPage() {
   const { t } = useTranslation();
   const { language } = useI18n();
   const toast = useToast();
-  const { activeBranch } = useSession();
+  const { activeBranch, viewingAllBranches, can } = useSession();
   const navigate = useNavigate();
+
+  /*
+   * Offline sales the server refused, waiting for a manager.
+   *
+   * Only holders of sales.resolve_offline see them. The notification for a
+   * refused sale links to /sales?offline=open, which opens the panel.
+   */
+  const canResolveOffline = can('sales.resolve_offline');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const offlinePanelOpen = canResolveOffline && searchParams.get('offline') === 'open';
+  const [offlineIssues, setOfflineIssues] = useState<OfflineIssue[]>([]);
+  const [offlineLoading, setOfflineLoading] = useState(false);
+  const offlineBranchId = viewingAllBranches ? null : (activeBranch?.id ?? null);
+
+  const loadOffline = useCallback(async () => {
+    if (!canResolveOffline) return;
+    setOfflineLoading(true);
+    const result = await safeCall(() =>
+      offlineIssueService.list({ status: 'open', branchId: offlineBranchId }),
+    );
+    if (result.ok) setOfflineIssues(result.data);
+    setOfflineLoading(false);
+  }, [canResolveOffline, offlineBranchId]);
+
+  useEffect(() => {
+    void loadOffline();
+  }, [loadOffline]);
+
+  /* Asked again whenever the panel opens, so it never acts on a stale list. */
+  useEffect(() => {
+    if (offlinePanelOpen) void loadOffline();
+  }, [offlinePanelOpen, loadOffline]);
+
+  function setOfflinePanel(open: boolean) {
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (open) next.set('offline', 'open');
+        else next.delete('offline');
+        return next;
+      },
+      { replace: true },
+    );
+  }
 
   const detail = useDisclosure();
 
@@ -239,6 +286,37 @@ export default function SalesPage() {
     <div className="space-y-4">
       <PageHeader title={t('sales.title')} description={t('sales.description')} />
 
+      {canResolveOffline && offlineIssues.length > 0 && (
+        <div
+          role="status"
+          className="flex flex-col gap-2 rounded-lg border border-danger-100 bg-danger-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-2.5">
+            <CloudOff aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-danger-600" />
+            <div>
+              <p className="text-sm font-semibold text-danger-700">
+                {t('offlineIssues.banner', { count: formatNumber(offlineIssues.length, { language }) })}
+              </p>
+              <p className="text-xs text-danger-700/80">{t('offlineIssues.bannerHint')}</p>
+            </div>
+          </div>
+          <Button size="sm" variant="danger" onClick={() => setOfflinePanel(true)}>
+            {t('offlineIssues.review')}
+          </Button>
+        </div>
+      )}
+
+      <OfflineIssuesPanel
+        open={offlinePanelOpen}
+        onClose={() => setOfflinePanel(false)}
+        issues={offlineIssues}
+        loading={offlineLoading}
+        onResolved={() => {
+          void loadOffline();
+          void load();
+        }}
+      />
+
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard
           label={t('sales.summary.netSales')}
@@ -268,11 +346,13 @@ export default function SalesPage() {
           onChange={(event) => setSearch(event.target.value)}
           onClear={() => setSearch('')}
           placeholder={t('sales.filters.searchPlaceholder')}
+          aria-label={t('sales.filters.searchPlaceholder')}
         />
 
         <div className="flex flex-1 items-center gap-3">
           <Select
             className="sm:max-w-[12rem]"
+            aria-label={t('sales.filters.statusLabel')}
             value={status}
             onChange={(value) => setStatus(value as SaleStatus | 'all')}
             options={[
@@ -286,6 +366,7 @@ export default function SalesPage() {
 
           <Select
             className="sm:max-w-[11rem]"
+            aria-label={t('sales.filters.methodLabel')}
             value={method}
             onChange={(value) => setMethod(value as SalePaymentKind | 'all')}
             options={[

@@ -2,7 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useDevice } from '../state/store';
 import { deviceService } from '../state/service';
 import { Pill, Sheet } from '../components/ui';
-import { printService } from '@/services/printService';
+import { PrintCancelledError, printService } from '@/services/printService';
+import { countOf } from '../strings';
 import type { NativeDeviceInfo } from '@/lib/nativeApp';
 
 /** Device, printing, language, and the sync queue. */
@@ -10,11 +11,11 @@ export default function Settings() {
   const {
     t, lang, setLang, theme, setTheme,
     autoPrint, setAutoPrint, confirmPayment, setConfirmPayment,
-    online, pendingCount, sync, syncing, lastSync, signOut, userName, branchName,
+    online, pendingCount, failedCount, sync, syncing, lastSync, signOut, userName, branchName,
   } = useDevice();
 
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<boolean | null>(null);
+  const [testResult, setTestResult] = useState<'ok' | 'cancelled' | 'failed' | null>(null);
   const [askingOut, setAskingOut] = useState(false);
   const [device, setDevice] = useState<NativeDeviceInfo | null>(null);
 
@@ -42,9 +43,9 @@ export default function Settings() {
           <p>--------------------------------</p>
         </div>,
       );
-      setTestResult(true);
-    } catch {
-      setTestResult(false);
+      setTestResult('ok');
+    } catch (error) {
+      setTestResult(error instanceof PrintCancelledError ? 'cancelled' : 'failed');
     } finally {
       setTesting(false);
     }
@@ -95,8 +96,13 @@ export default function Settings() {
             {testing ? t.printing : t.testPrint}
           </button>
           {testResult != null && (
-            <p style={{ marginBlockStart: 7, color: testResult ? 'var(--nz-success)' : 'var(--nz-danger)' }}>
-              {testResult ? `✓ ${t.printed}` : t.printFailed}
+            <p
+              style={{
+                marginBlockStart: 7,
+                color: testResult === 'ok' ? 'var(--nz-success)' : testResult === 'cancelled' ? 'var(--nz-text-2)' : 'var(--nz-danger)',
+              }}
+            >
+              {testResult === 'ok' ? `✓ ${t.printed}` : testResult === 'cancelled' ? t.printCancelled : t.printFailed}
             </p>
           )}
         </Section>
@@ -137,14 +143,27 @@ export default function Settings() {
         </Section>
 
         <Section title={t.dataSync}>
+          {/* The time of the last full read from the server — and, beside it,
+              that it did not all go through when some order was refused. A
+              bare time read as "everything is fine" (QA N20). */}
           <Row label={t.lastSync}>
-            <span className="nz-amt">{syncedAt}</span>
+            <span className="nz-amt" style={{ color: failedCount ? 'var(--nz-danger)' : undefined }}>
+              {syncedAt}
+              {failedCount > 0 && ` · ${t.syncWithProblems}`}
+            </span>
           </Row>
           <Row label={t.pendingOrders}>
             <span className="nz-amt" style={{ fontWeight: 700, color: pendingCount ? 'var(--nz-warning)' : 'var(--nz-text)' }}>
               {pendingCount}
             </span>
           </Row>
+          {failedCount > 0 && (
+            <Row label={t.failedOrders}>
+              <span className="nz-amt" style={{ fontWeight: 700, color: 'var(--nz-danger)' }}>
+                {failedCount}
+              </span>
+            </Row>
+          )}
 
           <button className="nz-btn nz-btn-ghost nz-btn-sm" style={{ marginBlockStart: 9 }} onClick={() => void sync()} disabled={syncing || !online}>
             {syncing ? t.syncing : t.syncNow}
@@ -172,8 +191,8 @@ export default function Settings() {
           {pendingCount > 0 && (
             <p style={{ color: 'var(--nz-warning)', marginBlockEnd: 11 }}>
               {lang === 'ar'
-                ? `هناك ${pendingCount} طلب لم تتم مزامنته بعد. ستبقى محفوظة على الجهاز.`
-                : `${pendingCount} order(s) have not synced yet. They stay saved on this device.`}
+                ? `${countOf(pendingCount, 'order', lang)} لم تتم مزامنتها بعد، وتبقى محفوظة على الجهاز.`
+                : `${countOf(pendingCount, 'order', lang)} not synced yet. They stay saved on this device.`}
             </p>
           )}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 9 }}>

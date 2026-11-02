@@ -46,6 +46,7 @@ import { useToast } from '@/contexts/ToastContext';
 import { useI18n, useTranslation } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatDate, formatNumber } from '@/lib/format';
+import { MAX_QUANTITY } from '@/lib/limits';
 import { ROUTES } from '@/routes/paths';
 import {
   catalogService,
@@ -552,7 +553,7 @@ export default function InventoryPage() {
               variant={direction === 'remove' ? 'danger' : 'primary'}
               onClick={submitAdjustment}
               loading={submitting}
-              disabled={magnitude <= 0 || afterQuantity < 0}
+              disabled={magnitude <= 0 || magnitude > MAX_QUANTITY || afterQuantity < 0}
             >
               {t('inventory.adjustModal.confirm')}
             </Button>
@@ -589,10 +590,21 @@ export default function InventoryPage() {
               ))}
             </div>
 
-            <FormField label={t('inventory.adjustModal.quantity')} required>
+            <FormField
+              label={t('inventory.adjustModal.quantity')}
+              required
+              error={
+                magnitude > MAX_QUANTITY
+                  ? t('moneyInput.quantityTooLarge', {
+                      max: formatNumber(MAX_QUANTITY, { language }),
+                    })
+                  : undefined
+              }
+            >
               <Input
                 type="number"
                 min="1"
+                max={MAX_QUANTITY}
                 dir="ltr"
                 autoFocus
                 className="tabular text-start"

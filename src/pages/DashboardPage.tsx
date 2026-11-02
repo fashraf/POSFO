@@ -36,7 +36,7 @@ import {
   Tabs,
 } from '@/components/ui';
 import { useSession } from '@/contexts/SessionContext';
-import { useI18n, useTranslation } from '@/i18n';
+import { useCountLabel, useI18n, useTranslation } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatCurrency, formatDate, formatNumber, formatPercent } from '@/lib/format';
 import { ROUTES } from '@/routes/paths';
@@ -71,8 +71,10 @@ function changeRatio(current: number, previous: number): number | undefined {
 
 export default function DashboardPage() {
   const { t } = useTranslation();
+  const countLabel = useCountLabel();
   const { language } = useI18n();
-  const { activeBranch } = useSession();
+  const { activeBranch, loading: sessionLoading } = useSession();
+  const branchId = activeBranch?.id ?? null;
   const navigate = useNavigate();
 
   const [period, setPeriod] = useState<Period>('week');
@@ -83,12 +85,17 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
+    /* Wait for the session to settle on a branch: read before that, the stock
+       figures were the branch-less ones and the first paint disagreed with
+       the second. */
+    if (sessionLoading) return;
+
     setLoading(true);
 
     const [analyticsResult, recentResult, lowStockResult, receivablesResult] = await Promise.all([
-      safeCall(() => salesService.analytics(PERIOD_DAYS[period], activeBranch?.id ?? null)),
-      safeCall(() => salesService.recent(5, activeBranch?.id ?? null)),
-      safeCall(() => catalogService.lowStock(5)),
+      safeCall(() => salesService.analytics(PERIOD_DAYS[period], branchId)),
+      safeCall(() => salesService.recent(5, branchId)),
+      safeCall(() => catalogService.lowStock(5, branchId)),
       safeCall(() => customerService.receivablesSummary()),
     ]);
 
@@ -103,7 +110,7 @@ export default function DashboardPage() {
     }
 
     setLoading(false);
-  }, [period, activeBranch]);
+  }, [period, branchId, sessionLoading]);
 
   useEffect(() => {
     void load();
@@ -120,7 +127,7 @@ export default function DashboardPage() {
     if (lowStock.length > 0) {
       return {
         tone: 'warning' as const,
-        text: t('dashboard.insight.lowStockCount', { count: lowStock.length }),
+        text: t('dashboard.insight.lowStockCount', { items: countLabel('item', lowStock.length) }),
       };
     }
     if (receivables.overLimit > 0) {
@@ -133,7 +140,7 @@ export default function DashboardPage() {
       return { tone: 'tip' as const, text: t('dashboard.insight.noSalesToday') };
     }
     return { tone: 'success' as const, text: t('dashboard.insight.allGood') };
-  }, [lowStock.length, receivables.overLimit, hasSales, t]);
+  }, [lowStock.length, receivables.overLimit, hasSales, t, countLabel]);
 
   const chartData = useMemo(
     () =>

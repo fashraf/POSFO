@@ -448,8 +448,10 @@ export function SaleDetail({
         dismissible={!submitting}
         footer={
           <>
+            {/* "Back", not "Cancel": beside "Cancel invoice" (إلغاء / إلغاء الفاتورة)
+                the two buttons read alike. */}
             <Button variant="outline" onClick={() => setVoiding(false)} disabled={submitting}>
-              {t('common.cancel')}
+              {t('common.back')}
             </Button>
             <Button variant="danger" onClick={submitVoid} loading={submitting}>
               {t('sales.voidDialog.confirm')}

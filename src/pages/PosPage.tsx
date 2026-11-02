@@ -21,6 +21,7 @@ import {
   categoryService,
   customerService,
   discountService,
+  drawerService,
   printGroupService,
   settingsService,
   safeCall,
@@ -39,6 +40,7 @@ import { NO_APPROVAL, resolveAutomatic } from '@/types/discounts';
 import type { Discount, DiscountApproval, DiscountableLine } from '@/types/discounts';
 import type { ResolvedDiscount } from '@/services';
 import { useSession } from '@/contexts/SessionContext';
+import { OpenDrawerModal } from '@/features/finance/OpenDrawerModal';
 
 /** Match against name, SKU, and barcode — whatever the cashier types or scans. */
 function itemMatches(item: CatalogItem, term: string): boolean {
@@ -57,7 +59,8 @@ export default function PosPage() {
   const toast = useToast();
   const navigate = useNavigate();
 
-  const { user, role, activeBranch, can } = useSession();
+  const { user, role, activeBranch, can, loading: sessionLoading } = useSession();
+  const branchId = activeBranch?.id ?? null;
   /* Who is at the till, for the receipt and any approval they give. */
   const signedInName =
     (language === 'ar' ? user?.nameAr : user?.nameEn) || user?.nameEn || user?.username || '';
@@ -107,16 +110,58 @@ export default function PosPage() {
   const [approving, setApproving] = useState(false);
   const [approvalError, setApprovalError] = useState<string | null>(null);
 
+  /*
+   * Is the branch's cash drawer open?
+   *
+   * The server refuses a sale that takes cash while it is closed. Only a user
+   * holding pos.open_drawer may read the drawer, so for them the till checks
+   * when checkout opens and warns as soon as cash is picked; for anyone else
+   * it is unknown until the server says so (drawer_closed), and from then on
+   * the till remembers it for this branch.
+   */
+  const canOpenDrawer = can('pos.open_drawer');
+  const [drawerClosed, setDrawerClosed] = useState(false);
+  const [openingDrawer, setOpeningDrawer] = useState(false);
+
+  const checkDrawer = useCallback(async () => {
+    if (!branchId || !canOpenDrawer) return;
+    const result = await safeCall(() => drawerService.current(branchId));
+    if (result.ok) setDrawerClosed(result.data === null);
+  }, [branchId, canOpenDrawer]);
+
+  useEffect(() => {
+    setDrawerClosed(false);
+    void checkDrawer();
+  }, [checkDrawer]);
+
+  useEffect(() => {
+    if (payment.isOpen) void checkDrawer();
+  }, [payment.isOpen, checkDrawer]);
+
   const load = useCallback(async () => {
+    /*
+     * Stock belongs to a branch, so the till waits for its branch.
+     *
+     * Opened directly or after F5, the session resolves the branch a moment
+     * after this page mounts. Loading before that asked for the catalog with
+     * no branch: every item came back with zero stock and nothing could be
+     * sold. Until the branch is known the grid stays in its loading state.
+     */
+    if (!branchId) {
+      setItems([]);
+      setLoading(sessionLoading);
+      return;
+    }
+
     setLoading(true);
 
     const [itemResult, categoryResult, customerResult, printGroupResult, staffResult] =
       await Promise.all([
-      safeCall(() => catalogService.posItems()),
+      safeCall(() => catalogService.posItems(branchId)),
       safeCall(() => categoryService.list()),
       safeCall(() => customerService.list()),
       safeCall(() => printGroupService.list()),
-      safeCall(() => branchStaffService.list(activeBranch?.id ?? null)),
+      safeCall(() => branchStaffService.list(branchId)),
     ]);
 
     if (itemResult.ok) setItems(itemResult.data);
@@ -125,13 +170,11 @@ export default function PosPage() {
     if (printGroupResult.ok) setPrintGroups(printGroupResult.data);
     if (staffResult.ok) setStaff(staffResult.data);
 
-    if (activeBranch) {
-      const settingsResult = await safeCall(() => settingsService.get(activeBranch.id));
-      if (settingsResult.ok) setSettings(settingsResult.data);
-    }
+    const settingsResult = await safeCall(() => settingsService.get(branchId));
+    if (settingsResult.ok) setSettings(settingsResult.data);
 
     setLoading(false);
-  }, [activeBranch]);
+  }, [branchId, sessionLoading]);
 
   useEffect(() => {
     void load();
@@ -356,6 +399,10 @@ export default function PosPage() {
   }, [items, search, filter]);
 
   function addItem(item: CatalogItem) {
+    /* Nothing is sold before the branch's catalog is in: stock read without
+       a branch is not this till's stock. */
+    if (!branchId || loading) return;
+
     /* Refuse to oversell a tracked product rather than letting the cart go
        negative and failing at commit time. */
     if (isProduct(item) && item.trackInventory) {
@@ -445,7 +492,7 @@ export default function PosPage() {
          new prices and let the cashier see the new total before charging. */
       if (code === 'price_mismatch') {
         payment.close();
-        const fresh = await safeCall(() => catalogService.posItems());
+        const fresh = await safeCall(() => catalogService.posItems(branchId));
         if (fresh.ok) {
           setItems(fresh.data);
           repriceFromCatalog(fresh.data);
@@ -468,6 +515,19 @@ export default function PosPage() {
         setApprovalBy(null);
         setDiscountCapped(false);
         toast.warning(t('pos.toast.discountRemoved'), saleResult.error.message);
+        return false;
+      }
+
+      /* Cash into a closed drawer. The checkout stays open on the warning,
+         with the way to open the drawer when this user may. */
+      if (code === 'drawer_closed') {
+        setDrawerClosed(true);
+        toast.error(
+          t('checkout.drawer.closedTitle'),
+          canOpenDrawer
+            ? saleResult.error.message
+            : `${saleResult.error.message} ${t('checkout.drawer.askManager')}`,
+        );
         return false;
       }
 
@@ -760,6 +820,8 @@ export default function PosPage() {
         onCustomerChange={cart.setCustomer}
         settings={settings}
         staff={staff}
+        drawerClosed={drawerClosed}
+        onOpenDrawer={canOpenDrawer ? () => setOpeningDrawer(true) : undefined}
         askOrderType={cart.lines.some(
           (line) => items.find((item) => item.id === line.itemId)?.requiresPreparation === true,
         )}
@@ -767,6 +829,12 @@ export default function PosPage() {
           discounts.find((entry) => entry.discount.id === cart.discountId)?.discount ?? null
         }
         onConfirm={handleCheckout}
+      />
+
+      <OpenDrawerModal
+        open={openingDrawer}
+        onClose={() => setOpeningDrawer(false)}
+        onOpened={() => setDrawerClosed(false)}
       />
 
       <HeldOrdersModal

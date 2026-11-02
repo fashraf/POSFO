@@ -158,6 +158,8 @@ export function Header({ onOpenMobileNav }: HeaderProps) {
           trigger={
             <button
               type="button"
+              aria-label={t('nav.accountMenu', { name: user ? branchName(user) : '' })}
+              aria-haspopup="menu"
               className="flex items-center gap-2 rounded-md p-1 transition-colors hover:bg-ink-100"
             >
               <Avatar name={user ? branchName(user) : "?"} size="sm" />

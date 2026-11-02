@@ -15,3 +15,4 @@ export {
   type Language,
 } from './config';
 export type { Dictionary } from './locales/en';
+export { useCountLabel, type CountNoun } from './plural';

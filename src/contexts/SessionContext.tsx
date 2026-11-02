@@ -135,10 +135,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
    * or an adjustment knows where it happened without every caller passing it.
    *
    * Without this the branch is null and every stock write is refused.
+   *
+   * Set during render, not in an effect: a child's effects run before its
+   * parent's, so an effect here left the copy null (or a branch behind) when a
+   * page opened directly or after F5 made its first stock read — the POS then
+   * asked for the catalog with no branch and every item showed zero stock.
+   * Assigning a module variable is idempotent, so doing it on render is safe.
    */
-  useEffect(() => {
-    setActiveBranchForStock(activeBranchId);
-  }, [activeBranchId]);
+  setActiveBranchForStock(activeBranchId);
   const [viewingAllBranches, setViewingAllBranches] = useState(false);
   const [loading, setLoading] = useState(true);
 

@@ -2,6 +2,7 @@ import { billTemplateService, companyService, printService } from '@/services';
 import type { Sale } from '@/types/sales';
 import { SIMPLIFIED_TAX_INVOICE_TITLE, type PrintDocument } from '@/types/printing';
 import { Receipt } from './Receipt';
+import { rememberLastPrint } from './ProvisionalReceipt';
 
 /** dd/MM/yyyy HH:mm, the receipt's own format whatever the screen language. */
 function receiptDate(iso: string): string {
@@ -32,6 +33,17 @@ export async function printSaleDocument(document: PrintDocument, sale: Sale, cha
       document.groupId ?? undefined,
     ),
   ]);
+
+  /* Remembered for the provisional receipt, which is printed when the server
+     (and so this template and profile) cannot be reached. */
+  if (document.kind === 'customer_receipt') {
+    rememberLastPrint({
+      paperSize: template.paperSize,
+      nameAr: company.nameAr,
+      nameEn: company.nameEn,
+      vatNumber: company.vatNumber,
+    });
+  }
 
   await printService.print(
     <Receipt

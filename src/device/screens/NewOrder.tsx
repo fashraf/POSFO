@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useDevice } from '../state/store';
 import type { DeviceItem } from '../state/service';
 import { Money, Status } from '../components/ui';
+import { countOf } from '../strings';
 
 /**
  * Pick items.
@@ -174,8 +175,8 @@ export default function NewOrder({ onReview }: { onReview: () => void }) {
       <div className="nz-foot">
         <button className="nz-btn nz-btn-order" disabled={totals.count === 0} onClick={onReview}>
           <span>{t.order}</span>
-          <span className="nz-sub nz-amt">
-            ({totals.count} {totals.count === 1 ? t.itemOne : t.items})
+          <span className="nz-sub" style={{ unicodeBidi: 'isolate', whiteSpace: 'nowrap' }}>
+            ({countOf(totals.count, 'item', lang)})
           </span>
           <span className="nz-total-fill" style={{ opacity: 0.3 }} />
           <Money halalas={totals.totalH} />

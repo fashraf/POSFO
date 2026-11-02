@@ -4,6 +4,7 @@ import {
   Banknote,
   CreditCard,
   Layers,
+  Lock,
   UserCheck,
   UserRound,
 } from 'lucide-react';
@@ -13,6 +14,7 @@ import {
   CurrencyDisplay,
   Modal,
   PriceInput,
+  moneyFieldProblem,
   SearchableSelect,
   Switch,
 } from '@/components/ui';
@@ -58,6 +60,14 @@ export interface CheckoutModalProps {
   staff: BranchStaff[];
   /** Ask how the order is served — when something in it goes to the kitchen. */
   askOrderType?: boolean;
+  /**
+   * The branch's cash drawer is known to be closed. The server refuses a sale
+   * that takes cash while it is (drawer_closed); card, bank and credit still go
+   * through. False when it is open or not known.
+   */
+  drawerClosed?: boolean;
+  /** Present when this user may open the drawer: offered beside the warning. */
+  onOpenDrawer?: () => void;
   onConfirm: (result: CheckoutResult) => Promise<boolean>;
 }
 
@@ -102,6 +112,8 @@ export function CheckoutModal({
   settings,
   staff,
   askOrderType = false,
+  drawerClosed = false,
+  onOpenDrawer,
   onConfirm,
 }: CheckoutModalProps) {
   const { t } = useTranslation();
@@ -190,6 +202,18 @@ export function CheckoutModal({
     return null;
   }, [mode, customer, dueH, t, language]);
 
+  /* Cash into a closed drawer is refused by the server. Said here, as soon as
+     a cash payment is picked, rather than after the cashier presses pay. In a
+     split payment only the cash side matters: a card covering it all is fine. */
+  const takesCash = mode === 'cash' || (mode === 'mixed' && targetH - Math.min(cardH, targetH) > 0);
+  const drawerBlocker = drawerClosed && takesCash;
+
+  /* Leave the final confirmation if the drawer turns out to be closed there,
+     so the warning and its action are what the cashier sees. */
+  useEffect(() => {
+    if (drawerBlocker) setConfirming(false);
+  }, [drawerBlocker]);
+
   const servedByBlocker =
     settings?.servedBy === 'required' && !servedById
       ? t('checkout.customer.servedByRequired')
@@ -200,6 +224,9 @@ export function CheckoutModal({
     !creditBlocker &&
     !cardBlocker &&
     !servedByBlocker &&
+    !drawerBlocker &&
+    moneyFieldProblem(cash) === null &&
+    moneyFieldProblem(card) === null &&
     (mode === 'credit' || shortfallH === 0) &&
     !submitting;
 
@@ -521,6 +548,7 @@ export function CheckoutModal({
                   <button
                     key={entry.value}
                     type="button"
+                    aria-pressed={selected}
                     onClick={() => setMode(entry.value)}
                     className={cn(
                       'flex items-center gap-2 rounded-md border px-2.5 py-2 transition-colors',
@@ -622,6 +650,24 @@ export function CheckoutModal({
                   </dd>
                 </div>
               </dl>
+            )}
+
+            {drawerBlocker && (
+              <Alert
+                tone="danger"
+                compact
+                icon={<Lock className="h-3.5 w-3.5" />}
+                title={t('checkout.drawer.closedTitle')}
+              >
+                <p>
+                  {onOpenDrawer ? t('checkout.drawer.closedCanOpen') : t('checkout.drawer.askManager')}
+                </p>
+                {onOpenDrawer && (
+                  <Button size="sm" variant="outline" className="mt-2" onClick={onOpenDrawer}>
+                    {t('cash.openDrawer')}
+                  </Button>
+                )}
+              </Alert>
             )}
 
             {/* Running state: what is still owed, or what to hand back. */}

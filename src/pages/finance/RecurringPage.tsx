@@ -12,6 +12,7 @@ import {
   Modal,
   PageHeader,
   PriceInput,
+  moneyFieldProblem,
   SearchableSelect,
   SkeletonTable,
   Table,
@@ -315,7 +316,12 @@ export default function RecurringPage() {
             <Button
               onClick={create}
               loading={busy}
-              disabled={!description.trim() || !categoryId || toMinorUnits(amount || '0') <= 0}
+              disabled={
+                !description.trim() ||
+                !categoryId ||
+                toMinorUnits(amount || '0') <= 0 ||
+                moneyFieldProblem(amount) !== null
+              }
             >
               {t('recurring.add')}
             </Button>

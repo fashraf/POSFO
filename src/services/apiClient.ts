@@ -62,31 +62,51 @@ function buildUrl(path: string, query?: ApiRequestOptions['query']): string {
 }
 
 /**
+ * What a refresh came to.
+ *
+ * - `ok`: a new access token is in memory.
+ * - `rejected`: the server said no (the refresh token is spent, revoked or
+ *   unknown). The session is over; the stored token has been cleared.
+ * - `offline`: no answer, or the server is down (5xx, 429). Nothing is known
+ *   about the session, so it is kept: a till that restarts without network
+ *   must not be signed out for it (QA N17), and a server mid-deploy must not
+ *   sign out every cashier at once.
+ */
+export type RefreshOutcome = 'ok' | 'rejected' | 'offline';
+
+/**
  * Only one refresh runs at a time.
  *
  * Without this, a page that fires six requests on load would send six refreshes
  * the moment the token expires — and because refresh tokens rotate, five of them
  * would fail and sign the person out.
  */
-let refreshInFlight: Promise<boolean> | null = null;
+let refreshInFlight: Promise<RefreshOutcome> | null = null;
 
-async function refreshSession(): Promise<boolean> {
+export async function refreshSession(): Promise<RefreshOutcome> {
   if (refreshInFlight) return refreshInFlight;
 
-  refreshInFlight = (async () => {
+  refreshInFlight = (async (): Promise<RefreshOutcome> => {
     const refreshToken = tokenStore.getRefreshToken();
-    if (!refreshToken) return false;
+    if (!refreshToken) return 'rejected';
 
+    let response: Response;
     try {
-      const response = await fetch(buildUrl('/api/auth/refresh'), {
+      response = await fetch(buildUrl('/api/auth/refresh'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refreshToken }),
       });
+    } catch {
+      return 'offline';
+    }
+
+    try {
+      if (response.status >= 500 || response.status === 429 || response.status === 408) return 'offline';
 
       if (!response.ok) {
         tokenStore.clear();
-        return false;
+        return 'rejected';
       }
 
       const session = (await response.json()) as {
@@ -96,16 +116,27 @@ async function refreshSession(): Promise<boolean> {
       };
 
       tokenStore.setSession(session.accessToken, session.expiresAtUtc, session.refreshToken);
-      return true;
+      return 'ok';
     } catch {
-      tokenStore.clear();
-      return false;
-    } finally {
-      refreshInFlight = null;
+      /* A body that is not the session: a proxy's error page. Not a verdict. */
+      return 'offline';
     }
-  })();
+  })().finally(() => {
+    refreshInFlight = null;
+  });
 
   return refreshInFlight;
+}
+
+function unreachable(): HttpError {
+  return new HttpError({
+    status: 0,
+    code: 'network_unreachable',
+    message:
+      currentLanguage === 'ar'
+        ? 'تعذّر الوصول إلى الخادم. تحقّق من الاتصال.'
+        : 'Could not reach the server. Check your connection.',
+  });
 }
 
 async function send<T>(path: string, options: ApiRequestOptions, retry: boolean): Promise<T> {
@@ -129,6 +160,26 @@ async function send<T>(path: string, options: ApiRequestOptions, retry: boolean)
   }
 
   if (!options.anonymous) {
+    /* No access token in memory (a reload, a restart, or it ran out) but a
+       refresh token to get one: refresh first. Sending the request bare is
+       certain to come back 401 and only then refresh (QA N12: every page
+       load opened with a failed /api/auth/me). */
+    if (!tokenStore.getAccessToken() && tokenStore.getRefreshToken()) {
+      const refreshed = await refreshSession();
+      if (refreshed === 'offline') throw unreachable();
+      if (refreshed === 'rejected') {
+        window.dispatchEvent(new CustomEvent('nazad:session-expired'));
+        throw new HttpError({
+          status: 401,
+          code: 'session_expired',
+          message:
+            currentLanguage === 'ar'
+              ? 'انتهت الجلسة. سجّل الدخول من جديد.'
+              : 'Your session has ended. Sign in again.',
+        });
+      }
+    }
+
     const token = tokenStore.getAccessToken();
     if (token) headers.Authorization = `Bearer ${token}`;
   }
@@ -147,24 +198,21 @@ async function send<T>(path: string, options: ApiRequestOptions, retry: boolean)
             ? options.body
             : JSON.stringify(options.body),
     });
-  } catch (caught) {
+  } catch {
     /* A failed fetch is the network, not the server. Saying so is more useful
        than a generic error, because the fix is different. */
-    throw new HttpError({
-      status: 0,
-      code: 'network_unreachable',
-      message:
-        currentLanguage === 'ar'
-          ? 'تعذّر الوصول إلى الخادم. تحقّق من الاتصال.'
-          : 'Could not reach the server. Check your connection.',
-    });
+    throw unreachable();
   }
 
   /* An expired token is worth one silent retry. A second 401 after a fresh
      token means the session is genuinely gone. */
   if (response.status === 401 && retry && !options.anonymous) {
     const refreshed = await refreshSession();
-    if (refreshed) return send<T>(path, options, false);
+    if (refreshed === 'ok') return send<T>(path, options, false);
+
+    /* The refresh could not be asked: the session may well be fine. Report
+       the network, not an expired session. */
+    if (refreshed === 'offline') throw unreachable();
 
     tokenStore.clear();
     window.dispatchEvent(new CustomEvent('nazad:session-expired'));

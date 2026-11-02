@@ -25,7 +25,7 @@ export { LoadingState, type LoadingStateProps } from './LoadingState';
 export { Modal, type ModalProps, type ModalSize } from './Modal';
 export { PageHeader, type PageHeaderProps } from './PageHeader';
 export { Pagination, type PaginationProps } from './Pagination';
-export { PriceInput, type PriceInputProps } from './PriceInput';
+export { PriceInput, moneyFieldProblem, type PriceInputProps, type MoneyFieldProblem } from './PriceInput';
 export { SearchInput, type SearchInputProps } from './SearchInput';
 export { Select, type SelectProps } from './Select';
 export {

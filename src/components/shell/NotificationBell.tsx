@@ -6,6 +6,7 @@ import {
   Bell,
   CalendarClock,
   CheckCheck,
+  CloudOff,
   Info,
   PackageOpen,
   Wallet,
@@ -23,6 +24,7 @@ const ICONS: Record<NotificationKind, typeof Info> = {
   recurring_due: CalendarClock,
   cash_drawer: Banknote,
   kitchen_delay: AlertTriangle,
+  offline_sale_failed: CloudOff,
   shift: Info,
   system: Info,
 };

@@ -20,7 +20,7 @@ export default function App() {
         <ToastProvider>
         <AuthProvider>
           <SessionProvider>
-            <RouterProvider router={router} />
+            <RouterProvider router={router} future={{ v7_startTransition: true }} />
           </SessionProvider>
           {/* Inside the providers, so a printed receipt has the language. */}
           <PrintHost />

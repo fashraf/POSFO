@@ -9,7 +9,7 @@ import {
 } from '@/components/ui';
 import { KitchenOrderModal } from '@/features/kitchen/KitchenOrderModal';
 import { useToast } from '@/contexts/ToastContext';
-import { useI18n, useTranslation } from '@/i18n';
+import { useCountLabel, useI18n, useTranslation } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { billTemplateService, companyService, kitchenService, printService, safeCall } from '@/services';
 import { Receipt } from '@/features/printing/Receipt';
@@ -42,6 +42,7 @@ const URGENCY_TEXT: Record<UrgencyBand, string> = {
 
 export default function KitchenPage() {
   const { t } = useTranslation();
+  const countLabel = useCountLabel();
   const { language } = useI18n();
   const toast = useToast();
 
@@ -433,7 +434,7 @@ export default function KitchenPage() {
 
 
                         <p className="mt-1.5 text-2xs text-ink-400">
-                          {t('kitchen.items', { count: totalUnits })}
+                          {t('kitchen.items', { items: countLabel('item', totalUnits) })}
                         </p>
                       </button>
                     );

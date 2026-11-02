@@ -26,7 +26,19 @@ export type NativeRequest =
   | { type: 'print'; html: string; paperSize: string; title: string; baseUrl: string }
   | { type: 'download'; filename: string; mimeType: string; base64: string }
   | { type: 'openSettings' }
-  | { type: 'deviceInfo' };
+  | { type: 'deviceInfo' }
+  /* The phone's secure store (Android Keystore / iOS Keychain), for the
+     refresh token only — the app refuses any other key. App 1.0.3 and later;
+     an older app answers "Unknown request" and the caller falls back. */
+  | { type: 'secureGet'; key: string }
+  | { type: 'secureSet'; key: string; value: string | null }
+  /* The app's own screens (offline page, admin PIN) follow the till's language. */
+  | { type: 'setLanguage'; lang: string }
+  /* The service worker has the till cached: a failed load is worth a quiet retry. */
+  | { type: 'shellCached' };
+
+/** What the app answers when the cashier closes the print dialog without printing. */
+export const PRINT_CANCELLED = 'print_cancelled';
 
 /** What the app reports about the device it runs on (request 'deviceInfo'). */
 export interface NativeDeviceInfo {
@@ -71,6 +83,17 @@ export function callNative<T = void>(request: NativeRequest): Promise<T> {
     pending.set(id, { resolve: (data) => resolve(data as T), reject });
     bridge.postMessage(JSON.stringify({ id, ...request }));
   });
+}
+
+/**
+ * callNative with a deadline, for requests the page waits on at startup: an
+ * app that never answers must not leave the till on a blank screen.
+ */
+export function callNativeWithin<T = void>(request: NativeRequest, ms: number): Promise<T> {
+  return Promise.race([
+    callNative<T>(request),
+    new Promise<T>((_, reject) => window.setTimeout(() => reject(new Error('The app did not answer.')), ms)),
+  ]);
 }
 
 /** Every stylesheet the page has, as text, so a printed copy looks the same. */

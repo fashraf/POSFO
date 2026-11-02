@@ -14,14 +14,16 @@ import {
   LoadingState,
   PageHeader,
   PriceInput,
+  moneyFieldProblem,
   SearchableSelect,
   type SearchableOption,
 } from '@/components/ui';
 import { useToast } from '@/contexts/ToastContext';
-import { useI18n, useTranslation } from '@/i18n';
+import { useCountLabel, useI18n, useTranslation } from '@/i18n';
 import { useSession } from '@/contexts/SessionContext';
 import { cn } from '@/lib/cn';
 import { formatNumber, toMinorUnits } from '@/lib/format';
+import { MAX_QUANTITY, quantityProblem } from '@/lib/limits';
 import { ROUTES } from '@/routes/paths';
 import { catalogService, purchaseService, safeCall, vendorService } from '@/services';
 import { isProduct } from '@/types/catalog';
@@ -55,6 +57,7 @@ function emptyLine(): DraftLine {
  */
 export default function RestockPage() {
   const { t } = useTranslation();
+  const countLabel = useCountLabel();
   const { language } = useI18n();
   const { user } = useSession();
   /* The signed-in user, recorded against what they do here. */
@@ -199,8 +202,17 @@ export default function RestockPage() {
     });
   }, [validLines]);
 
+  /* Above the limits the server refuses too: a quantity over 100,000 or a
+     unit cost that is negative or over 1,000,000.00 SAR. */
+  const quantityOverLimit = lines.some((line) => quantityProblem(line.quantity) !== null);
+  const costInvalid = lines.some((line) => moneyFieldProblem(line.unitCost) !== null);
+
   const blocker = !vendorId
     ? t('restock.needVendor')
+    : quantityOverLimit
+      ? t('moneyInput.quantityTooLarge', { max: formatNumber(MAX_QUANTITY, { language }) })
+      : costInvalid
+        ? t('moneyInput.fixAmounts')
     : validLines.length === 0
       ? t('restock.needLines')
       : duplicate
@@ -393,7 +405,9 @@ export default function RestockPage() {
                     inputSize="sm"
                     type="number"
                     min="1"
+                    max={MAX_QUANTITY}
                     dir="ltr"
+                    invalid={quantityProblem(entry.line.quantity) !== null}
                     className="tabular text-end"
                     value={entry.line.quantity}
                     onChange={(event) =>
@@ -548,8 +562,8 @@ export default function RestockPage() {
         open={confirming}
         title={t('restock.confirmTitle')}
         description={t('restock.confirmDescription', {
-          units: formatNumber(totalUnits, { language }),
-          products: formatNumber(validLines.length, { language }),
+          units: countLabel('unit', totalUnits),
+          products: countLabel('product', validLines.length),
         })}
         confirmLabel={t('restock.confirm')}
         variant="primary"

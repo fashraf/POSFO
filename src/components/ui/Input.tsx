@@ -1,4 +1,11 @@
-import { forwardRef, type InputHTMLAttributes, type ReactNode } from 'react';
+import {
+  forwardRef,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type InputHTMLAttributes,
+  type ReactNode,
+} from 'react';
 import { cn } from '@/lib/cn';
 
 export const inputBaseClasses =
@@ -20,13 +27,43 @@ const SIZES = {
 } as const;
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
-  { className, invalid, leadingAddon, trailingAddon, inputSize = 'md', disabled, ...props },
+  { className, invalid, leadingAddon, trailingAddon, inputSize = 'md', disabled, style, dir, ...props },
   ref,
 ) {
+  /*
+   * The field's padding follows the adornments' real width.
+   *
+   * A fixed 2.25rem gutter fitted an icon but not a unit like "SAR": at 200%
+   * zoom, or with a larger font, the text ran under the amount. Each adornment
+   * is measured instead, and the field pads its own start/end by exactly that.
+   */
+  const leadingRef = useRef<HTMLSpanElement>(null);
+  const trailingRef = useRef<HTMLSpanElement>(null);
+  const [gutters, setGutters] = useState<{ start?: number; end?: number }>({});
+
+  useLayoutEffect(() => {
+    if (!leadingAddon && !trailingAddon) return;
+
+    const measure = () =>
+      setGutters((current) => {
+        const start = leadingRef.current?.offsetWidth || undefined;
+        const end = trailingRef.current?.offsetWidth || undefined;
+        return current.start === start && current.end === end ? current : { start, end };
+      });
+
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    if (leadingRef.current) observer.observe(leadingRef.current);
+    if (trailingRef.current) observer.observe(trailingRef.current);
+    return () => observer.disconnect();
+  }, [Boolean(leadingAddon), Boolean(trailingAddon)]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const field = (
     <input
       ref={ref}
       disabled={disabled}
+      dir={dir}
       aria-invalid={invalid || undefined}
       className={cn(
         inputBaseClasses,
@@ -36,22 +73,36 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
         trailingAddon && 'pe-9',
         className,
       )}
+      style={{
+        ...(gutters.start ? { paddingInlineStart: gutters.start } : null),
+        ...(gutters.end ? { paddingInlineEnd: gutters.end } : null),
+        ...style,
+      }}
       {...props}
     />
   );
 
   if (!leadingAddon && !trailingAddon) return field;
 
+  /* The wrapper takes the field's direction. A money field is LTR inside an
+     RTL page; with the wrapper left RTL its "end" adornment sat on the left
+     while the field padded its right, so "SAR" landed on top of the digits. */
   return (
-    <div className="relative">
+    <div className="relative" dir={dir}>
       {leadingAddon && (
-        <span className="pointer-events-none absolute inset-y-0 start-0 flex w-9 items-center justify-center text-ink-400 [&>svg]:h-4 [&>svg]:w-4">
+        <span
+          ref={leadingRef}
+          className="pointer-events-none absolute inset-y-0 start-0 flex min-w-9 items-center justify-center px-2.5 text-ink-400 [&>svg]:h-4 [&>svg]:w-4"
+        >
           {leadingAddon}
         </span>
       )}
       {field}
       {trailingAddon && (
-        <span className="absolute inset-y-0 end-0 flex w-9 items-center justify-center text-ink-400 [&>svg]:h-4 [&>svg]:w-4">
+        <span
+          ref={trailingRef}
+          className="absolute inset-y-0 end-0 flex min-w-9 items-center justify-center px-2.5 text-ink-400 [&>svg]:h-4 [&>svg]:w-4"
+        >
           {trailingAddon}
         </span>
       )}

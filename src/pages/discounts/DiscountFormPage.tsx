@@ -16,12 +16,14 @@ import {
   LoadingState,
   PageHeader,
   PriceInput,
+  moneyFieldProblem,
   Select,
   Textarea,
 } from '@/components/ui';
 import { useToast } from '@/contexts/ToastContext';
 import { useI18n, useTranslation } from '@/i18n';
 import { cn } from '@/lib/cn';
+import { focusFirstInvalid } from '@/lib/limits';
 import { formatCurrency, fromMinorUnits, toMinorUnits } from '@/lib/format';
 import { ROUTES } from '@/routes/paths';
 import {
@@ -192,6 +194,17 @@ export default function DiscountFormPage({ mode }: { mode: 'create' | 'edit' }) 
   }, [form.type, form.percent, form.fixed, form.maximum]);
 
   async function save() {
+    /* A negative amount, or one above 1,000,000.00 SAR, is reported under its
+       field already; it only has to stop the save here. */
+    if (
+      [form.fixed, form.maximum, form.minimum, form.approvalAbove].some(
+        (value) => moneyFieldProblem(value) !== null,
+      )
+    ) {
+      requestAnimationFrame(() => focusFirstInvalid());
+      return;
+    }
+
     setSaving(true);
     setErrors({});
 

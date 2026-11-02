@@ -57,7 +57,14 @@ export function formatCurrency(
     return withSymbol ? `${currency} —` : '—';
   }
 
-  const value = fromMinorUnits ? amount / 100 : amount;
+  /*
+   * Never print a negative zero. A value like -0.4 halalas (or a literal -0)
+   * rounds to "-0.00", which reads like a shortage on a drawer breakdown.
+   * Round to the displayed precision first, then fold -0 into 0.
+   */
+  const raw = fromMinorUnits ? amount / 100 : amount;
+  const rounded = Math.round(raw * 100) / 100;
+  const value = rounded === 0 ? 0 : raw;
 
   const formatted = new Intl.NumberFormat(localeFor(language), {
     style: withSymbol ? 'currency' : 'decimal',

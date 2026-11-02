@@ -135,6 +135,35 @@ export const STRINGS = {
     qty: 'الكمية',
     add: 'إضافة',
     remove: 'إزالة',
+
+    /* QA round, 28 Oct. */
+    credit: 'آجل', bank: 'تحويل', mixed: 'مختلط',
+    partiallyReturned: 'مرتجعة جزئيًا',
+    returnedAmount: 'المرتجع',
+    net: 'الصافي',
+    returnedQty: 'مرتجع',
+    managerNotified: 'أُبلغ المدير',
+    notifyPending: 'سيُبلَّغ المدير عند عودة الاتصال',
+    refundedIssue: 'مُسترد',
+    refusedReason: 'سبب الرفض',
+    failedOrders: 'طلبات فشلت مزامنتها',
+    failedHint: 'رفض الخادم هذا الطلب. لا تُدخله مرة أخرى — سيعالجه المدير من الويب.',
+    refundedHint: 'ردّ المدير المبلغ للعميل.',
+    syncWithProblems: 'تمت مع أخطاء',
+    provisional: 'إيصال مؤقت',
+    provisionalLong: 'إيصال مؤقت — ستصدر الفاتورة الضريبية عند المزامنة',
+    localRef: 'مرجع مؤقت',
+    printCancelled: 'أُلغيت الطباعة',
+    drawerClosedAsk: 'الدرج مغلق — اطلب من المدير فتح الدرج، أو ادفع بالبطاقة.',
+    drawerClosedCan: 'الدرج مغلق. افتح الدرج لقبول الدفع نقدًا، أو ادفع بالبطاقة.',
+    openDrawer: 'فتح الدرج',
+    openingCash: 'النقد الافتتاحي في الدرج',
+    opening: 'جارٍ الفتح…',
+    drawerOpened: 'تم فتح الدرج. أتمم الطلب الآن.',
+    pullToRefresh: 'اسحب للتحديث',
+    releaseToRefresh: 'أفلت للتحديث',
+    refreshing: 'جارٍ التحديث…',
+    savedCopy: 'نسخة محفوظة على الجهاز',
   },
 
   en: {
@@ -266,8 +295,67 @@ export const STRINGS = {
     qty: 'Quantity',
     add: 'Add',
     remove: 'Remove',
+
+    /* QA round, 28 Oct. */
+    credit: 'Credit', bank: 'Bank', mixed: 'Mixed',
+    partiallyReturned: 'Partly returned',
+    returnedAmount: 'Returned',
+    net: 'Net',
+    returnedQty: 'returned',
+    managerNotified: 'Manager notified',
+    notifyPending: 'The manager is notified when back online',
+    refundedIssue: 'Refunded',
+    refusedReason: 'Reason',
+    failedOrders: 'Failed to sync',
+    failedHint: 'The server refused this order. Do not enter it again — a manager will settle it from the web.',
+    refundedHint: 'The manager refunded the customer.',
+    syncWithProblems: 'done, with problems',
+    provisional: 'Provisional receipt',
+    provisionalLong: 'Provisional receipt — the tax invoice is issued on sync',
+    localRef: 'Temporary ref',
+    printCancelled: 'Printing cancelled',
+    drawerClosedAsk: 'The cash drawer is closed — ask a manager to open it, or pay by card.',
+    drawerClosedCan: 'The cash drawer is closed. Open it to take cash, or pay by card.',
+    openDrawer: 'Open drawer',
+    openingCash: 'Opening cash in the drawer',
+    opening: 'Opening…',
+    drawerOpened: 'The drawer is open. Place the order now.',
+    pullToRefresh: 'Pull to refresh',
+    releaseToRefresh: 'Release to refresh',
+    refreshing: 'Refreshing…',
+    savedCopy: 'Saved copy on this device',
   },
 }
 
 export type Lang = keyof typeof STRINGS;
 export type Strings = (typeof STRINGS)['ar'];
+
+/**
+ * "3 items", with Arabic's plural forms: صنف واحد، صنفان، 3 أصناف، 11 صنفًا.
+ * «1 أصناف» was wrong on every screen that counted (QA N22). The forms follow
+ * Intl.PluralRules('ar'): one, two, few (3–10), many (11–99) and other.
+ */
+const FORMS = {
+  item: {
+    ar: { zero: (n: string) => `${n} صنف`, one: () => 'صنف واحد', two: () => 'صنفان', few: (n: string) => `${n} أصناف`, many: (n: string) => `${n} صنفًا`, other: (n: string) => `${n} صنفًا` },
+    en: { one: (n: string) => `${n} item`, other: (n: string) => `${n} items` },
+  },
+  order: {
+    ar: { zero: (n: string) => `${n} طلب`, one: () => 'طلب واحد', two: () => 'طلبان', few: (n: string) => `${n} طلبات`, many: (n: string) => `${n} طلبًا`, other: (n: string) => `${n} طلب` },
+    en: { one: (n: string) => `${n} order`, other: (n: string) => `${n} orders` },
+  },
+} as const;
+
+const rulesAr = new Intl.PluralRules('ar');
+const rulesEn = new Intl.PluralRules('en');
+
+export function countOf(n: number, noun: keyof typeof FORMS, lang: Lang): string {
+  /* Latin digits, as for money: see service.ts money(). */
+  const shown = Number.isInteger(n) ? String(n) : n.toLocaleString('en-US', { maximumFractionDigits: 3 });
+  if (lang === 'ar') {
+    const forms = FORMS[noun].ar as Record<string, (n: string) => string>;
+    return (forms[rulesAr.select(n)] ?? forms.other)(shown);
+  }
+  const forms = FORMS[noun].en as Record<string, (n: string) => string>;
+  return (forms[rulesEn.select(n)] ?? forms.other)(shown);
+}
