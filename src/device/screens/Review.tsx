@@ -9,7 +9,7 @@ const METHODS: PayMethod[] = ['cash', 'card', 'both'];
 export default function Review({ onBack, onPlaced }: { onBack: () => void; onPlaced: (order: DeviceOrder) => void }) {
   const {
     t, lang, lines, setQty, clear, totals, discount, placeOrder, confirmPayment, reloadCatalog,
-    branchId, canOpenDrawer, online,
+    branchId, canOpenDrawer, online, drawerLastClosed, noteDrawer, openDrawer: openBranchDrawer,
   } = useDevice();
 
   const [method, setMethod] = useState<PayMethod>('cash');
@@ -46,12 +46,14 @@ export default function Review({ onBack, onPlaced }: { onBack: () => void; onPla
     if (!online) return;
     let live = true;
     void deviceService.drawerOpen(branchId).then((open) => {
-      if (live) setDrawerOpen(open);
+      if (!live) return;
+      setDrawerOpen(open);
+      if (open != null) noteDrawer(open);
     });
     return () => {
       live = false;
     };
-  }, [branchId, online]);
+  }, [branchId, online, noteDrawer]);
   const drawerBlocksCash = drawerOpen === false && method !== 'card';
 
   const openDrawer = async () => {
@@ -59,7 +61,8 @@ export default function Review({ onBack, onPlaced }: { onBack: () => void; onPla
     setDrawerBusy(true);
     setDrawerError('');
     try {
-      await deviceService.openDrawer(branchId, toH(openingCash));
+      /* Through the store, so cash orders waiting for the drawer go now too. */
+      await openBranchDrawer(toH(openingCash));
       setDrawerOpen(true);
       setOpeningDrawer(false);
       setOpeningCash('');
@@ -111,6 +114,7 @@ export default function Review({ onBack, onPlaced }: { onBack: () => void; onPla
       } else if (err instanceof OrderRefused && err.code === 'drawer_closed') {
         /* Nothing was taken. The drawer banner below says what to do. */
         setDrawerOpen(false);
+        noteDrawer(false);
         setDrawerNote('');
       } else {
         setError(err instanceof Error && err.message ? `${t.placeFailed}: ${err.message}` : t.placeFailed);
@@ -290,6 +294,13 @@ export default function Review({ onBack, onPlaced }: { onBack: () => void; onPla
             </button>
           )}
         </div>
+      )}
+      {/* Offline, with the drawer closed when last seen: the cash order is
+          taken and kept, and said up front that it waits for the drawer. */}
+      {!online && drawerLastClosed && method !== 'card' && (
+        <p role="status" style={{ margin: '0 12px 6px', color: 'var(--nz-warning)', fontWeight: 600 }}>
+          {t.drawerOfflineWarn}
+        </p>
       )}
       {drawerNote && !drawerBlocksCash && (
         <p role="status" style={{ margin: '0 12px 6px', color: 'var(--nz-success)' }}>

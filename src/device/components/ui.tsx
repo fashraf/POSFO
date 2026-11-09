@@ -170,10 +170,10 @@ export function orderStatusPill(order: Pick<DeviceOrder, 'status'>, t: T) {
 }
 
 /** Where the order is between the phone and the server, in words. */
-export function syncPill(order: Pick<DeviceOrder, 'syncState' | 'issue'>, t: T) {
+export function syncPill(order: Pick<DeviceOrder, 'syncState' | 'issue' | 'waitingForDrawer'>, t: T) {
   if (order.syncState === 'failed') return <Pill tone="bad">{t.failed}</Pill>;
   if (order.syncState === 'refunded') return <Pill tone="mute">{t.refundedIssue}</Pill>;
-  if (order.syncState === 'pending') return <Pill tone="warn">{t.pending}</Pill>;
+  if (order.syncState === 'pending') return <Pill tone="warn">{order.waitingForDrawer ? t.waitingDrawer : t.pending}</Pill>;
   return <Pill tone="ok">{t.synced}</Pill>;
 }
 

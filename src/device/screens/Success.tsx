@@ -11,7 +11,7 @@ import { ItemCount, Money, OrderTitle, Pill, methodLabel, syncPill } from '../co
  * the order is in doubt.
  */
 export default function Success({
-  order,
+  order: placed,
   onNewOrder,
   onViewOrder,
 }: {
@@ -19,7 +19,22 @@ export default function Success({
   onNewOrder: () => void;
   onViewOrder: () => void;
 }) {
-  const { t, lang, autoPrint, print: printOrder } = useDevice();
+  const { t, lang, autoPrint, print: printOrder, orders } = useDevice();
+
+  /* The order as it is now, not as it was placed: one taken offline syncs
+     while this screen is still up, and should then show its invoice number
+     and «تمت المزامنة» rather than «بانتظار المزامنة». Found by its local id
+     until it syncs, then by its sale id (a reload of the list forgets local
+     ids). */
+  const [order, setOrder] = useState(placed);
+  useEffect(() => {
+    const now =
+      orders.find((o) => o.localId === order.localId) ??
+      (order.saleId ? orders.find((o) => o.saleId === order.saleId) : undefined);
+    if (now && (now.syncState !== order.syncState || now.id !== order.id || now.saleId !== order.saleId || now.waitingForDrawer !== order.waitingForDrawer)) {
+      setOrder({ ...now, localId: order.localId });
+    }
+  }, [orders, order]);
   const [printing, setPrinting] = useState(false);
   const [printed, setPrinted] = useState(false);
   const [cancelled, setCancelled] = useState(false);

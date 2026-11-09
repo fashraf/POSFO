@@ -8,6 +8,7 @@ import {
   deviceService,
   isFinalRefusal,
   isNetworkFailure,
+  OrderRefused,
   totalsOf,
   type AppliedDiscount,
   type DeviceCategory,
@@ -65,6 +66,14 @@ interface DeviceContextValue {
   pendingCount: number;
   /** Refused by the server and waiting for a manager. */
   failedCount: number;
+  /** Cash orders taken offline, waiting for the branch's drawer to open. */
+  drawerWaitCount: number;
+  /** The drawer was closed when this till last asked (kept for offline). */
+  drawerLastClosed: boolean;
+  /** What the till learned about the drawer: remembered for offline orders. */
+  noteDrawer: (open: boolean) => void;
+  /** Open the branch's drawer, then send what was waiting for it. */
+  openDrawer: (openingCashH: number) => Promise<void>;
   /** Bumped after every refresh, so screens with their own figures re-read them. */
   refreshTick: number;
   /** Catalog, orders and figures again (pull-to-refresh). */
@@ -150,6 +159,10 @@ const saveQueue = (key: string, queue: DeviceOrder[]) => writeJson(key, queue);
 
 /** How often the till re-reads the catalog, orders and figures while on screen. */
 const REFRESH_EVERY_MS = 2 * 60_000;
+
+/* With orders waiting, sooner: a phone on Wi-Fi whose server was down never
+   sees an 'online' event when the server comes back. */
+const RETRY_PENDING_MS = 30_000;
 
 export function DeviceProvider({ children }: { children: ReactNode }) {
   const saved = useRef(loadSettings()).current;
@@ -474,6 +487,19 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     [updateQueue],
   );
 
+  /* The drawer as last seen online, per branch, so an order taken offline can
+     say up front that it will wait for the drawer. */
+  const drawerKey = `nz-device-drawer:${branchId ?? '-'}`;
+  const [drawerLastClosed, setDrawerLastClosed] = useState(false);
+  useEffect(() => setDrawerLastClosed(readJson<boolean>(drawerKey, false)), [drawerKey]);
+  const noteDrawer = useCallback(
+    (open: boolean) => {
+      writeJson(drawerKey, !open);
+      setDrawerLastClosed(!open);
+    },
+    [drawerKey],
+  );
+
   const [syncing, setSyncing] = useState(false);
   const syncBusy = useRef(false);
   const lastRun = useRef(0);
@@ -508,6 +534,15 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
           updateQueue((cur) => cur.filter((o) => o.localId !== order.localId));
           setServerOrders((cur) => [confirmed, ...cur.filter((o) => o.saleId !== confirmed.saleId)]);
         } catch (error) {
+          /* A closed drawer is not a final refusal: the order is fine, the
+             branch just has no drawer to take the cash into yet. It waits,
+             and goes as soon as someone opens the drawer — here or on the
+             web — instead of landing on the manager as refused. */
+          if (error instanceof OrderRefused && error.code === 'drawer_closed') {
+            patchQueued(order.localId, (o) => ({ ...o, waitingForDrawer: true }));
+            noteDrawer(false);
+            continue;
+          }
           if (isFinalRefusal(error)) {
             patchQueued(order.localId, (o) => ({
               ...o,
@@ -584,7 +619,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
       syncBusy.current = false;
       setSyncing(false);
     }
-  }, [branchId, cashierName, updateQueue, patchQueued, refreshAll]);
+  }, [branchId, cashierName, updateQueue, patchQueued, refreshAll, noteDrawer]);
 
   /* Back online with orders waiting: send them without being asked. */
   useEffect(() => {
@@ -615,6 +650,25 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('focus', resume);
     };
   }, [ready]);
+
+  const waiting = queue.some((o) => o.syncState === 'pending');
+  useEffect(() => {
+    if (!ready || !waiting) return;
+    const timer = window.setInterval(() => {
+      if (navigator.onLine && Date.now() - lastRun.current > RETRY_PENDING_MS / 2) void syncRef.current();
+    }, RETRY_PENDING_MS);
+    return () => window.clearInterval(timer);
+  }, [ready, waiting]);
+
+  const openDrawer = useCallback(
+    async (openingCashH: number) => {
+      if (!branchId) return;
+      await deviceService.openDrawer(branchId, openingCashH);
+      noteDrawer(true);
+      void syncRef.current();
+    },
+    [branchId, noteDrawer],
+  );
 
   const print = useCallback((order: DeviceOrder) => deviceService.print(order, { branchName }), [branchName]);
 
@@ -654,6 +708,10 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     online,
     pendingCount: queue.filter((o) => o.syncState === 'pending').length,
     failedCount: queue.filter((o) => o.syncState === 'failed').length,
+    drawerWaitCount: queue.filter((o) => o.syncState === 'pending' && o.waitingForDrawer).length,
+    drawerLastClosed,
+    noteDrawer,
+    openDrawer,
     refreshTick,
     refreshAll,
     print,

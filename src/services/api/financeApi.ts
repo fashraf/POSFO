@@ -28,6 +28,13 @@ export const drawerApi = {
     });
   },
 
+  /** Open or closed only; any user who sells may ask (GET …/drawer/status). */
+  status(branchId?: string | null) {
+    return api.get<{ open: boolean }>('/api/finance/drawer/status', {
+      query: { branchId: branchId ?? undefined },
+    });
+  },
+
   expectation(sessionId: string) {
     return api.get<DrawerExpectation>(`/api/finance/drawer/${sessionId}/expectation`);
   },

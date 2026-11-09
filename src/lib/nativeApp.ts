@@ -23,7 +23,7 @@ declare global {
 }
 
 export type NativeRequest =
-  | { type: 'print'; html: string; paperSize: string; title: string; baseUrl: string }
+  | { type: 'print'; html: string; paperSize: string; title: string; baseUrl: string; layout?: PrintLayout }
   | { type: 'download'; filename: string; mimeType: string; base64: string }
   | { type: 'openSettings' }
   | { type: 'deviceInfo' }
@@ -40,6 +40,36 @@ export type NativeRequest =
 /** What the app answers when the cashier closes the print dialog without printing. */
 export const PRINT_CANCELLED = 'print_cancelled';
 
+/** What the app answers when it could not draw a layout; the page then sends the HTML. */
+export const LAYOUT_FAILED = 'layout_failed';
+
+/**
+ * A receipt as the page laid it out, for the app to draw straight onto the
+ * printer's picture (app 1.0.4 and later, SUNMI tills). Turning the HTML into
+ * a PDF and then a picture took 18–20 s on a SUNMI V2; drawing this takes
+ * well under one. CSS pixels, measured from the receipt's top-left corner.
+ */
+export interface PrintLayout {
+  width: number;
+  height: number;
+  texts: PrintText[];
+  rules: { x: number; y: number; w: number; dashed: boolean }[];
+  images: { x: number; y: number; w: number; h: number; src: string }[];
+}
+
+export interface PrintText {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  text: string;
+  size: number;
+  bold: boolean;
+  rtl: boolean;
+  /** Which side of its box the text keeps to if the app's font is wider or narrower. */
+  anchor: 'left' | 'right' | 'center';
+}
+
 /** What the app reports about the device it runs on (request 'deviceInfo'). */
 export interface NativeDeviceInfo {
   manufacturer: string;
@@ -49,6 +79,8 @@ export interface NativeDeviceInfo {
   sunmi: boolean;
   /** The built-in printer's state (READY, ERR_PAPER_OUT…), or null without one. */
   printer: string | null;
+  /** The app draws a PrintLayout itself (1.0.4 and later). */
+  printLayout?: boolean;
 }
 
 /** True inside the app. */
@@ -94,6 +126,23 @@ export function callNativeWithin<T = void>(request: NativeRequest, ms: number): 
     callNative<T>(request),
     new Promise<T>((_, reject) => window.setTimeout(() => reject(new Error('The app did not answer.')), ms)),
   ]);
+}
+
+let drawsLayouts: Promise<boolean> | null = null;
+
+/**
+ * True when the app prints a PrintLayout: a SUNMI till on app 1.0.4 or later.
+ * Asked once per page load; an app that does not answer counts as no.
+ */
+export function nativeDrawsLayouts(): Promise<boolean> {
+  if (!isNativeApp()) return Promise.resolve(false);
+  drawsLayouts ??= callNativeWithin<NativeDeviceInfo>({ type: 'deviceInfo' }, 5000)
+    .then((info) => Boolean(info?.sunmi && info.printLayout))
+    .catch(() => {
+      drawsLayouts = null;
+      return false;
+    });
+  return drawsLayouts;
 }
 
 /** Every stylesheet the page has, as text, so a printed copy looks the same. */

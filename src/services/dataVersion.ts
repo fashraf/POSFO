@@ -73,6 +73,11 @@ function versionOf(subjects: DataSubject[]): number {
   return subjects.reduce((sum, subject) => sum + (versions.get(subject) ?? 0), 0);
 }
 
+/** The same number outside React, for a module that caches what it loaded. */
+export function currentDataVersion(...subjects: DataSubject[]): number {
+  return versionOf(subjects);
+}
+
 /**
  * A number that changes whenever any of these subjects does.
  *

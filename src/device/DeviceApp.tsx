@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { DeviceProvider, useDevice } from './state/store';
 import type { DeviceOrder } from './state/service';
 import Login from './screens/Login';
@@ -11,6 +11,7 @@ import Settings from './screens/Settings';
 import { Nav, type Tab } from './components/ui';
 import { useAuth } from '@/features/auth/context/AuthContext';
 import { callNative, isNativeApp } from '@/lib/nativeApp';
+import { warmPrintSetup } from '@/features/printing/printSale';
 import './device.css';
 
 /**
@@ -58,6 +59,12 @@ function Shell() {
   const [tab, setTab] = useState<Tab>('home');
   const [screen, setScreen] = useState<'items' | 'review' | 'done'>('items');
   const [placed, setPlaced] = useState<DeviceOrder | null>(null);
+
+  /* The receipt's profile and template, loaded once signed in rather than
+     at the first sale. */
+  useEffect(() => {
+    if (signedIn && !initialising) warmPrintSetup();
+  }, [signedIn, initialising]);
 
   const go = (next: Tab) => {
     setTab(next);

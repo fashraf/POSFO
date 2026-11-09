@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useDevice } from '../state/store';
+import { DrawerWait } from '../components/DrawerWait';
 import { deviceService, type DeviceOrder } from '../state/service';
 import { provisionalRef } from '@/features/printing/ProvisionalReceipt';
 import {
@@ -157,6 +158,7 @@ export default function Orders({ onNewOrder }: { onNewOrder: () => void }) {
 
       {/* Pull down to sync and read the list again. */}
       <PullRefresh onRefresh={() => (online ? sync() : reloadOrders())}>
+        <DrawerWait style={{ margin: '9px 12px 0' }} />
         {ordersState === 'loading' && orders.length === 0 && (
           <p style={{ padding: 32, textAlign: 'center', color: 'var(--nz-text-3)' }}>{t.loading}</p>
         )}

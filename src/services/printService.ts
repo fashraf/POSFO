@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { PaperSize } from '@/types/company';
-import { callNative, isNativeApp, pageCss, PRINT_CANCELLED } from '@/lib/nativeApp';
+import { callNative, isNativeApp, LAYOUT_FAILED, nativeDrawsLayouts, pageCss, PRINT_CANCELLED } from '@/lib/nativeApp';
+import { measurePrintLayout } from '@/lib/printLayout';
 import { apiPrintGroupService } from './apiCatalogService';
 
 /** Print groups, from the API (see apiCatalogService.ts). */
@@ -100,13 +101,32 @@ export const printService = {
        styles, so it prints exactly as it looks — and the app sends it to the
        phone's print service. */
     if (isNativeApp() && root) {
-      const html =
-        '<!doctype html><html><head><meta charset="utf-8">' +
-        `<style>${pageCss()}</style>` +
-        `<style>${PAGE_RULE[paperSize]} html,body{margin:0;background:#fff}` +
-        `.receipt-page{width:${root.style.width || '100%'}}</style>` +
-        `</head><body><div class="receipt-page">${root.innerHTML}</div></body></html>`;
       try {
+        /* A SUNMI till on app 1.0.4+ draws the measured layout itself: about a
+           second to paper instead of 20. An app that cannot draw it says so,
+           and the HTML goes instead. */
+        if (paperSize !== 'a4' && (await nativeDrawsLayouts())) {
+          try {
+            await callNative({
+              type: 'print',
+              html: '',
+              paperSize,
+              title: document.title,
+              baseUrl: window.location.origin,
+              layout: measurePrintLayout(root),
+            });
+            return;
+          } catch (error) {
+            if (!(error instanceof Error && error.message === LAYOUT_FAILED)) throw error;
+          }
+        }
+
+        const html =
+          '<!doctype html><html><head><meta charset="utf-8">' +
+          `<style>${pageCss()}</style>` +
+          `<style>${PAGE_RULE[paperSize]} html,body{margin:0;background:#fff}` +
+          `.receipt-page{width:${root.style.width || '100%'}}</style>` +
+          `</head><body><div class="receipt-page">${root.innerHTML}</div></body></html>`;
         await callNative({
           type: 'print',
           html,

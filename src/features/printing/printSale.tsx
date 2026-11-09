@@ -1,4 +1,7 @@
 import { billTemplateService, companyService, printService } from '@/services';
+import { currentDataVersion } from '@/services/dataVersion';
+import { nativeDrawsLayouts } from '@/lib/nativeApp';
+import type { BillTemplate, CompanyProfile } from '@/types/company';
 import type { Sale } from '@/types/sales';
 import { SIMPLIFIED_TAX_INVOICE_TITLE, type PrintDocument } from '@/types/printing';
 import { Receipt } from './Receipt';
@@ -18,6 +21,58 @@ function receiptDate(iso: string): string {
 }
 
 /**
+ * The company profile and bill templates a print needs, kept between prints.
+ *
+ * Fetching both before every receipt cost a weak handheld seconds per print.
+ * Dropped when this page saves either (the 'company' / 'bills' version moves),
+ * after a few minutes so another device's edit is picked up, and on any
+ * failure so a bad answer is not kept.
+ */
+const SETUP_MS = 5 * 60_000;
+let setup: {
+  at: number;
+  version: number;
+  company: Promise<CompanyProfile>;
+  templates: Map<string, Promise<BillTemplate>>;
+} | null = null;
+
+function printSetup() {
+  const version = currentDataVersion('company', 'bills');
+  if (!setup || setup.version !== version || Date.now() - setup.at > SETUP_MS) {
+    setup = { at: Date.now(), version, company: forget(companyService.get()), templates: new Map() };
+  }
+  return setup;
+}
+
+function forget<T>(promise: Promise<T>): Promise<T> {
+  return promise.catch((error: unknown) => {
+    setup = null;
+    throw error;
+  });
+}
+
+function templateFor(audience: 'customer' | 'group', groupId?: string): Promise<BillTemplate> {
+  const { templates } = printSetup();
+  const key = `${audience}:${groupId ?? ''}`;
+  let template = templates.get(key);
+  if (!template) {
+    template = forget(billTemplateService.resolveFor(audience, groupId));
+    templates.set(key, template);
+  }
+  return template;
+}
+
+/**
+ * Load what the customer receipt needs ahead of the first sale, so the first
+ * print is as quick as the rest. Never throws; a failure is retried at print.
+ */
+export function warmPrintSetup(): void {
+  void printSetup().company.catch(() => undefined);
+  void templateFor('customer').catch(() => undefined);
+  void nativeDrawsLayouts();
+}
+
+/**
  * Print one document of a sale — the customer bill, or one print group's
  * ticket — drawn with the template it resolves to.
  *
@@ -27,8 +82,8 @@ function receiptDate(iso: string): string {
  */
 export async function printSaleDocument(document: PrintDocument, sale: Sale, changeH = 0): Promise<void> {
   const [company, template] = await Promise.all([
-    companyService.get(),
-    billTemplateService.resolveFor(
+    printSetup().company,
+    templateFor(
       document.kind === 'customer_receipt' ? 'customer' : 'group',
       document.groupId ?? undefined,
     ),

@@ -140,6 +140,12 @@ export interface DeviceOrder extends DeviceTotals {
    */
   request?: CommitSalePayload;
   issue?: SyncIssue | null;
+  /**
+   * A cash order taken offline that the server refused only because the
+   * branch's drawer is closed. Not a final refusal: it stays pending and is
+   * sent once the drawer is open.
+   */
+  waitingForDrawer?: boolean;
   cashierName: string;
   /** The automatic discount applied, so a retry sends the same sale. */
   discountId: string | null;
@@ -467,11 +473,17 @@ export const deviceService = {
   },
 
   /** True when the branch's cash drawer is open; null when it cannot be told. */
+  /** Null when it cannot be known (offline). A cashier may ask too. */
   async drawerOpen(branchId: string | null): Promise<boolean | null> {
     try {
-      return (await drawerApi.current(branchId)) != null;
+      return (await drawerApi.status(branchId)).open;
     } catch {
-      return null;
+      /* A server without …/drawer/status: the manager's endpoint. */
+      try {
+        return (await drawerApi.current(branchId)) != null;
+      } catch {
+        return null;
+      }
     }
   },
 

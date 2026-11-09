@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useDevice } from '../state/store';
+import { DrawerWait } from '../components/DrawerWait';
 import { deviceService } from '../state/service';
 import { Money, NetOfReturns, OrderTitle, Pill, PullRefresh, Status, methodLabel, orderStatusPill, syncPill } from '../components/ui';
 
@@ -62,6 +63,8 @@ export default function Home({ onNewOrder, onOrders }: { onNewOrder: () => void;
           <p style={{ fontSize: 'var(--nz-size-lg)', fontWeight: 800 }}>{userName}</p>
           {branchName && <p style={{ color: 'var(--nz-text-2)' }}>{branchName}</p>}
         </div>
+
+        <DrawerWait />
 
         <section className="nz-card" style={{ padding: 13 }}>
           <div style={{ display: 'flex', alignItems: 'baseline', marginBlockEnd: 9 }}>

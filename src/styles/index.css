@@ -200,6 +200,17 @@
   display: none;
 }
 
+/* Laid out off screen for a moment, so the page can measure the receipt and
+   hand the app its layout to draw (printService, SUNMI tills). */
+body.measuring-print #print-root {
+  display: block;
+  position: fixed;
+  top: 0;
+  left: -10000px;
+  background: #fff;
+  color: #000;
+}
+
 @media print {
   body.printing-document {
     background: #fff !important;
