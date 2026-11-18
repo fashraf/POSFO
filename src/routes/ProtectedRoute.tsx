@@ -53,3 +53,12 @@ export function PublicOnlyRoute() {
 
   return <Outlet />;
 }
+
+/**
+ * The bare root: there is no page of its own, so a signed-in person goes to
+ * where their role lands after sign-in (the dashboard, the till, finance…).
+ */
+export function LandingRedirect() {
+  const { session } = useAuth();
+  return <Navigate to={session?.landingPath && session.landingPath !== '/' ? session.landingPath : ROUTES.dashboard} replace />;
+}

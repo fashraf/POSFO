@@ -36,6 +36,11 @@ export interface CommitSalePayload {
    * (fieldErrors.discountId) or discount_mismatch (fieldErrors.discountH).
    */
   overrideReason?: string | null;
+  /**
+   * The till's clock when the customer paid, for a sale taken offline and
+   * sent later. Kept beside the invoice's time, never instead of it.
+   */
+  takenAt?: string | null;
   lines: {
     itemId: string;
     quantity: number;

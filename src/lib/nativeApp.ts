@@ -54,7 +54,12 @@ export interface PrintLayout {
   height: number;
   texts: PrintText[];
   rules: { x: number; y: number; w: number; dashed: boolean }[];
-  images: { x: number; y: number; w: number; h: number; src: string }[];
+  /**
+   * `crisp`: a code to be scanned (the ZATCA QR), drawn without smoothing and
+   * in pure black and white. An app older than 1.0.9 ignores it and draws it
+   * like the logo.
+   */
+  images: { x: number; y: number; w: number; h: number; src: string; crisp?: boolean }[];
 }
 
 export interface PrintText {

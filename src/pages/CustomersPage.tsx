@@ -49,6 +49,8 @@ export default function CustomersPage() {
   const toast = useToast();
 
   const wizard = useDisclosure();
+  /* The customer being edited; null while the wizard creates one. */
+  const [editing, setEditing] = useState<Customer | null>(null);
   const detail = useDisclosure();
 
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -152,6 +154,42 @@ export default function CustomersPage() {
     }
   }
 
+  /** Replace the open customer with the server's copy after a change. */
+  async function refreshSelected(id: string) {
+    const refreshed = await safeCall(() => customerService.get(id));
+    if (refreshed.ok) setSelected(refreshed.data);
+  }
+
+  async function handleUpdate(input: CustomerInput): Promise<boolean> {
+    if (!editing) return false;
+    try {
+      const { openingBalanceH: _opening, ...rest } = input;
+      await customerService.update(editing.id, rest);
+      toast.success(t('customers.toast.updated'));
+      await Promise.all([load(), refreshSelected(editing.id)]);
+      return true;
+    } catch (caught) {
+      const failure = caught as { fieldErrors?: Record<string, string[]>; message?: string };
+      if (failure.fieldErrors) throw caught;
+      toast.error(t('customers.toast.failed'), failure.message);
+      return false;
+    }
+  }
+
+  async function handleSetActive(active: boolean): Promise<boolean> {
+    if (!selected) return false;
+    const current = selected;
+    const result = await safeCall(() => customerService.setStatus(current.id, active ? 'active' : 'inactive'));
+    if (!result.ok) {
+      toast.error(t('customers.toast.failed'), result.error.message);
+      return false;
+    }
+    toast.success(active ? t('customers.toast.reactivated') : t('customers.toast.deactivated'));
+    setSelected(result.data);
+    await load();
+    return true;
+  }
+
   async function handlePayment(input: {
     amountH: number;
     method: 'cash' | 'card';
@@ -192,7 +230,10 @@ export default function CustomersPage() {
         title={t('customers.title')}
         description={t('customers.description')}
         actions={
-          <Button leadingIcon={<UserPlus />} onClick={wizard.open}>
+          <Button leadingIcon={<UserPlus />} onClick={() => {
+            setEditing(null);
+            wizard.open();
+          }}>
             {t('customers.addCustomer')}
           </Button>
         }
@@ -297,7 +338,10 @@ export default function CustomersPage() {
                     icon={<Users />}
                     title={t('customers.empty.title')}
                     description={t('customers.empty.description')}
-                    action={<Button onClick={wizard.open}>{t('customers.addCustomer')}</Button>}
+                    action={<Button onClick={() => {
+            setEditing(null);
+            wizard.open();
+          }}>{t('customers.addCustomer')}</Button>}
                   />
                 </TableEmptyRow>
               ) : (
@@ -313,7 +357,14 @@ export default function CustomersPage() {
                       onClick={() => void openCustomer(customer)}
                     >
                       <TableCell className="font-medium text-ink-900">
-                        {nameOf(customer)}
+                        <span className="flex items-center gap-2">
+                          <span className={cn(customer.status === 'inactive' && 'text-ink-400')}>
+                            {nameOf(customer)}
+                          </span>
+                          {customer.status === 'inactive' && (
+                            <Badge tone="neutral">{t('customers.detail.inactive')}</Badge>
+                          )}
+                        </span>
                       </TableCell>
 
                       <TableCell className="text-ink-600" dir="ltr">
@@ -385,7 +436,15 @@ export default function CustomersPage() {
         </div>
       )}
 
-      <CustomerWizard open={wizard.isOpen} onClose={wizard.close} onSubmit={handleCreate} />
+      <CustomerWizard
+        open={wizard.isOpen}
+        onClose={() => {
+          wizard.close();
+          setEditing(null);
+        }}
+        onSubmit={editing ? handleUpdate : handleCreate}
+        customer={editing}
+      />
 
       <CustomerDetail
         customer={selected}
@@ -394,6 +453,12 @@ export default function CustomersPage() {
         statement={statement}
         loading={statementLoading}
         onRecordPayment={handlePayment}
+        onEdit={() => {
+          if (!selected) return;
+          setEditing(selected);
+          wizard.open();
+        }}
+        onSetActive={handleSetActive}
       />
     </div>
   );

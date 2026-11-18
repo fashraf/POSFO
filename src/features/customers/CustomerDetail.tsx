@@ -1,8 +1,21 @@
 import { useEffect, useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, BookOpen, HandCoins, History, RotateCcw, Undo2, Wallet } from 'lucide-react';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  BookOpen,
+  HandCoins,
+  History,
+  Pencil,
+  Power,
+  RotateCcw,
+  Undo2,
+  Wallet,
+} from 'lucide-react';
 import {
   Alert,
+  Badge,
   Button,
+  ConfirmDialog,
   CurrencyDisplay,
   Drawer,
   FormField,
@@ -48,6 +61,10 @@ export interface CustomerDetailProps {
     method: 'cash' | 'card';
     note: string;
   }) => Promise<boolean>;
+  /** Open the edit form for this customer. */
+  onEdit?: () => void;
+  /** Deactivate (false) or reactivate (true). */
+  onSetActive?: (active: boolean) => Promise<boolean>;
 }
 
 export function CustomerDetail({
@@ -57,6 +74,8 @@ export function CustomerDetail({
   statement,
   loading,
   onRecordPayment,
+  onEdit,
+  onSetActive,
 }: CustomerDetailProps) {
   const { t } = useTranslation();
   const { language } = useI18n();
@@ -67,6 +86,16 @@ export function CustomerDetail({
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [confirmingDeactivate, setConfirmingDeactivate] = useState(false);
+  const [togglingActive, setTogglingActive] = useState(false);
+
+  async function setActive(active: boolean) {
+    if (!onSetActive) return;
+    setTogglingActive(true);
+    const succeeded = await onSetActive(active);
+    setTogglingActive(false);
+    if (succeeded) setConfirmingDeactivate(false);
+  }
 
   useEffect(() => {
     if (!paying) return;
@@ -111,17 +140,55 @@ export function CustomerDetail({
         open={open}
         onClose={onClose}
         size="lg"
-        title={name}
-        description={customer.phone}
+        title={
+          <span className="flex items-center gap-2">
+            {name}
+            {customer.status === 'inactive' && <Badge tone="neutral">{t('customers.detail.inactive')}</Badge>}
+          </span>
+        }
+        description={<span dir="ltr">{customer.phone}</span>}
         footer={
-          customer.balanceH > 0 ? (
-            <Button leadingIcon={<HandCoins />} onClick={() => setPaying(true)}>
-              {t('customers.detail.recordPayment')}
-            </Button>
-          ) : undefined
+          <>
+            {onSetActive &&
+              (customer.status === 'inactive' ? (
+                <Button variant="outline" leadingIcon={<Power />} loading={togglingActive} onClick={() => void setActive(true)}>
+                  {t('customers.detail.reactivate')}
+                </Button>
+              ) : (
+                <Tooltip
+                  content={
+                    customer.balanceH > 0
+                      ? t('customers.detail.deactivateOwing', { amount: fromMinorUnits(customer.balanceH) })
+                      : t('customers.detail.deactivateBody')
+                  }
+                >
+                  <span>
+                    <Button
+                      variant="outline"
+                      leadingIcon={<Power />}
+                      disabled={customer.balanceH > 0}
+                      onClick={() => setConfirmingDeactivate(true)}
+                    >
+                      {t('customers.detail.deactivate')}
+                    </Button>
+                  </span>
+                </Tooltip>
+              ))}
+            {onEdit && (
+              <Button variant="outline" leadingIcon={<Pencil />} onClick={onEdit}>
+                {t('customers.detail.edit')}
+              </Button>
+            )}
+            {customer.balanceH > 0 && (
+              <Button leadingIcon={<HandCoins />} onClick={() => setPaying(true)}>
+                {t('customers.detail.recordPayment')}
+              </Button>
+            )}
+          </>
         }
       >
         <div className="space-y-5">
+          {customer.status === 'inactive' && <Alert tone="info">{t('customers.detail.inactiveNote')}</Alert>}
           {/* Balance and credit position */}
           <div className="rounded-lg border border-ink-200 bg-surface p-4">
             <div className="flex items-start justify-between gap-4">
@@ -342,6 +409,16 @@ export function CustomerDetail({
           )}
         </div>
       </Modal>
+
+      <ConfirmDialog
+        open={confirmingDeactivate}
+        onClose={() => setConfirmingDeactivate(false)}
+        onConfirm={() => void setActive(false)}
+        loading={togglingActive}
+        title={t('customers.detail.deactivateTitle')}
+        description={t('customers.detail.deactivateBody')}
+        confirmLabel={t('customers.detail.deactivate')}
+      />
     </>
   );
 }

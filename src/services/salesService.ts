@@ -1,4 +1,5 @@
 import { customerApi, salesApi } from './api';
+import { activationApi } from './api/activationApi';
 import type { AnalyticsPeriod, CreditNoteRow } from './api/salesApi';
 import { invalidate } from './dataVersion';
 import { num, str, toCustomer, toSale } from './mappers/saleMappers';
@@ -484,6 +485,16 @@ export const customerService = {
 
     invalidate('customers');
     return toCustomer(updated);
+  },
+
+  /**
+   * Take a customer out of circulation (hidden at the till) or put one back.
+   * The server refuses while they still owe money (DeactivationBlocked).
+   */
+  async setStatus(id: string, status: 'active' | 'inactive'): Promise<Customer> {
+    await activationApi.set('customer', id, status === 'active');
+    invalidate('customers');
+    return customerService.get(id);
   },
 
   /** Take a payment against an outstanding balance. */

@@ -245,6 +245,30 @@ export default function CompanyProfilePage() {
                     onChange={(e) => set('address', { ...profile.address, city: e.target.value })}
                   />
                 </FormField>
+                <FormField label={t('company.fields.buildingNumber')} hint={t('company.fields.fourDigits')}>
+                  <Input
+                    inputSize="sm"
+                    dir="ltr"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={profile.address.buildingNumber}
+                    onChange={(e) =>
+                      set('address', { ...profile.address, buildingNumber: e.target.value.trim() })
+                    }
+                  />
+                </FormField>
+                <FormField label={t('company.fields.additionalNumber')} hint={t('company.fields.fourDigits')}>
+                  <Input
+                    inputSize="sm"
+                    dir="ltr"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={profile.address.additionalNumber}
+                    onChange={(e) =>
+                      set('address', { ...profile.address, additionalNumber: e.target.value.trim() })
+                    }
+                  />
+                </FormField>
                 <FormField label={t('company.fields.postalCode')}>
                   <Input
                     inputSize="sm"

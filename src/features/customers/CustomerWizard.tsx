@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CreditCard, UserPlus } from 'lucide-react';
+import { CreditCard, Pencil, UserPlus } from 'lucide-react';
 import {
   Alert,
   Button,
@@ -14,9 +14,11 @@ import {
   Wizard,
   type WizardStep,
 } from '@/components/ui';
-import { toMinorUnits } from '@/lib/format';
+import { fromMinorUnits, toMinorUnits } from '@/lib/format';
+import { isValidPhone, normalisePhone } from '@/lib/phone';
 import { useTranslation } from '@/i18n';
 import type { CustomerInput } from '@/services';
+import type { Customer } from '@/types/sales';
 
 interface FormState {
   nameAr: string;
@@ -42,9 +44,12 @@ export interface CustomerWizardProps {
   open: boolean;
   onClose: () => void;
   onSubmit: (input: CustomerInput) => Promise<boolean>;
+  /** Set to edit this customer instead of creating one. The opening balance
+      is a one-time ledger posting, so it is not offered when editing. */
+  customer?: Customer | null;
 }
 
-export function CustomerWizard({ open, onClose, onSubmit }: CustomerWizardProps) {
+export function CustomerWizard({ open, onClose, onSubmit, customer = null }: CustomerWizardProps) {
   const { t } = useTranslation();
 
   const [step, setStep] = useState(0);
@@ -55,9 +60,23 @@ export function CustomerWizard({ open, onClose, onSubmit }: CustomerWizardProps)
   useEffect(() => {
     if (!open) return;
     setStep(0);
-    setForm(EMPTY);
+    setForm(
+      customer
+        ? {
+            nameAr: customer.nameAr,
+            nameEn: customer.nameEn,
+            phone: customer.phone,
+            email: customer.email,
+            allowCredit: customer.creditLimitH > 0,
+            creditLimit: customer.creditLimitH > 0 ? fromMinorUnits(customer.creditLimitH) : EMPTY.creditLimit,
+            openingBalance: '',
+          }
+        : EMPTY,
+    );
     setErrors({});
-  }, [open]);
+  }, [open, customer]);
+
+  const editing = customer !== null;
 
   function set<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((current) => ({ ...current, [key]: value }));
@@ -70,7 +89,7 @@ export function CustomerWizard({ open, onClose, onSubmit }: CustomerWizardProps)
   }
 
   const creditLimitH = form.allowCredit ? toMinorUnits(form.creditLimit || '0') : 0;
-  const openingBalanceH = form.allowCredit ? toMinorUnits(form.openingBalance || '0') : 0;
+  const openingBalanceH = form.allowCredit && !editing ? toMinorUnits(form.openingBalance || '0') : 0;
 
   const displayName = form.nameEn.trim() || form.nameAr.trim() || '—';
 
@@ -82,7 +101,7 @@ export function CustomerWizard({ open, onClose, onSubmit }: CustomerWizardProps)
       const succeeded = await onSubmit({
         nameAr: form.nameAr,
         nameEn: form.nameEn,
-        phone: form.phone,
+        phone: normalisePhone(form.phone),
         email: form.email,
         creditLimitH,
         openingBalanceH,
@@ -117,6 +136,9 @@ export function CustomerWizard({ open, onClose, onSubmit }: CustomerWizardProps)
         validate: () => {
           if (!form.nameAr.trim() || !form.nameEn.trim()) return t('customers.wizard.needName');
           if (!form.phone.trim()) return t('customers.wizard.needPhone');
+          if (!isValidPhone(form.phone)) return t('customers.wizard.phoneInvalid');
+          if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim()))
+            return t('users.errors.emailInvalid');
           return null;
         },
         content: (
@@ -144,11 +166,16 @@ export function CustomerWizard({ open, onClose, onSubmit }: CustomerWizardProps)
             <FormField
               label={t('users.fields.phone')}
               required
-              error={errors.phone}
-              help={t('customers.wizard.needPhone')}
+              error={
+                errors.phone ??
+                (form.phone.trim() && !isValidPhone(form.phone) ? t('customers.wizard.phoneInvalid') : undefined)
+              }
+              help={t('customers.wizard.phoneHelp')}
             >
               <Input
                 dir="ltr"
+                type="tel"
+                inputMode="tel"
                 value={form.phone}
                 onChange={(event) => set('phone', event.target.value)}
                 placeholder="+966 50 123 4567"
@@ -202,6 +229,7 @@ export function CustomerWizard({ open, onClose, onSubmit }: CustomerWizardProps)
                     />
                   </FormField>
 
+                  {!editing && (
                   <FormField
                     label={t('customers.wizard.openingBalance')}
                     showOptional
@@ -214,6 +242,7 @@ export function CustomerWizard({ open, onClose, onSubmit }: CustomerWizardProps)
                       placeholder="0.00"
                     />
                   </FormField>
+                  )}
                 </div>
 
                 <Alert tone="tip" compact>
@@ -265,12 +294,12 @@ export function CustomerWizard({ open, onClose, onSubmit }: CustomerWizardProps)
               )}
             </dl>
 
-            <NextStepHint>{t('customers.wizard.nextAfterCreate')}</NextStepHint>
+            {!editing && <NextStepHint>{t('customers.wizard.nextAfterCreate')}</NextStepHint>}
           </div>
         ),
       },
     ],
-    [t, form, errors, creditLimitH, openingBalanceH, displayName],
+    [t, form, errors, creditLimitH, openingBalanceH, displayName, editing],
   );
 
   return (
@@ -285,9 +314,9 @@ export function CustomerWizard({ open, onClose, onSubmit }: CustomerWizardProps)
             aria-hidden
             className="flex h-7 w-7 items-center justify-center rounded-md bg-brand-50 text-brand-600"
           >
-            <UserPlus className="h-4 w-4" />
+            {editing ? <Pencil className="h-4 w-4" /> : <UserPlus className="h-4 w-4" />}
           </span>
-          {t('customers.wizard.title')}
+          {editing ? t('customers.editCustomer') : t('customers.wizard.title')}
         </span>
       }
     >
@@ -299,7 +328,7 @@ export function CustomerWizard({ open, onClose, onSubmit }: CustomerWizardProps)
           onComplete={complete}
           onCancel={onClose}
           submitting={submitting}
-          completeLabel={t('customers.addCustomer')}
+          completeLabel={editing ? t('common.saveChanges') : t('customers.addCustomer')}
         />
       </div>
     </Modal>

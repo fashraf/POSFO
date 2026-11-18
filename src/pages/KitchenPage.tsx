@@ -244,7 +244,7 @@ export default function KitchenPage() {
   }, [selected, toast, t]);
 
   return (
-    <div className="flex h-[calc(100svh-4.5rem)] min-h-[32rem] flex-col gap-2">
+    <div className="h-workspace flex min-h-[30rem] flex-col gap-2">
       <PageHeader title={t('kitchen.title')} description={t('kitchen.description')} />
 
       {/* Compact filter bar */}

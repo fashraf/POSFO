@@ -184,6 +184,22 @@
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
+
+  /*
+   * A full-screen workspace (the till, the kitchen board): the viewport less
+   * the header (3rem) and page padding (1.5rem) and, on phones, the bottom
+   * navigation (MobileNav, 3.75rem, its 1px border and the safe area). Without the last part
+   * the sticky nav sat over the bottom of the page — the till's Charge button.
+   */
+  .h-workspace {
+    height: calc(100svh - 4.5rem - 3.75rem - 1px - env(safe-area-inset-bottom, 0px));
+  }
+
+  @media (min-width: 640px) {
+    .h-workspace {
+      height: calc(100svh - 4.5rem);
+    }
+  }
 }
 
 /* ------------------------------------------------------------------ */

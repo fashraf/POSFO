@@ -19,6 +19,7 @@ import {
   ScrollText,
   Smartphone,
   Gauge,
+  BadgeCheck,
 } from 'lucide-react';
 import type { TranslationKey } from '@/i18n';
 import type { PermissionKey, PermissionModule } from '@/types/permissions';
@@ -118,6 +119,8 @@ export const NAVIGATION: NavSection[] = [
       { id: 'roles', to: ROUTES.roles, labelKey: 'nav.roles', icon: ShieldCheck, module: 'roles' },
       { id: 'company', to: ROUTES.company, labelKey: 'nav.company', icon: Store, module: 'company' },
       { id: 'bills', to: '/bills', labelKey: 'nav.billBuilder', icon: FileText, module: 'bill_builder' },
+      /* Onboarding a branch with ZATCA changes how every invoice is issued: owners only. */
+      { id: 'zatca', to: ROUTES.zatca, labelKey: 'nav.zatca', icon: BadgeCheck, module: 'company', permission: 'company.edit' },
       { id: 'settings', to: ROUTES.settings, labelKey: 'nav.settings', icon: Settings, module: 'settings' },
       /* `module` selects the permission that gates the entry, so both hide
          themselves from anyone without the audit permissions. */

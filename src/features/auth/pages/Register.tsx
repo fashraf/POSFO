@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Box, Layers, Wrench } from 'lucide-react';
 import {
   DatePicker,
   Alert,
   Button,
+  Checkbox,
   FormField,
   Input,
   ReviewRow,
@@ -19,6 +20,7 @@ import { PasswordInput, isPasswordValid } from '../components/PasswordInput';
 import { useAuth } from '../context/AuthContext';
 import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/cn';
+import { PRIVACY_URL, TERMS_URL, TERMS_VERSION } from '@/config/env';
 import { isValidEmail, isValidSaudiMobile, normaliseMobile } from '../services/validation';
 import type { RegistrationDraft } from '../types/auth.types';
 
@@ -75,6 +77,7 @@ interface FormState {
   crNumber: string;
   vatNumber: string;
   taxStartDate: string;
+  acceptedTerms: boolean;
 }
 
 /* Which wizard step holds each field, so a server refusal can reopen it. */
@@ -106,6 +109,7 @@ const EMPTY: FormState = {
   crNumber: '',
   vatNumber: '',
   taxStartDate: '',
+  acceptedTerms: false,
 };
 
 type Touched = Partial<Record<keyof FormState, boolean>>;
@@ -170,10 +174,14 @@ export default function Register() {
     if (!form.businessType) errors.businessType = t('auth.register.errors.businessType');
     if (!form.city) errors.city = t('auth.register.errors.city');
 
+    /* Every business trades under a CR, VAT registered or not. */
+    if (!form.crNumber.trim()) errors.crNumber = t('auth.register.errors.crNumber');
+    else if (!/^\d{10}$/.test(form.crNumber.trim()))
+      errors.crNumber = t('auth.register.errors.crInvalid');
+
+    if (!form.acceptedTerms) errors.acceptedTerms = t('auth.register.errors.acceptTerms');
+
     if (form.isVatRegistered) {
-      if (!form.crNumber.trim()) errors.crNumber = t('auth.register.errors.crNumber');
-      else if (!/^\d{10}$/.test(form.crNumber.trim()))
-        errors.crNumber = t('auth.register.errors.crInvalid');
 
       if (!form.vatNumber.trim()) errors.vatNumber = t('auth.register.errors.vatNumber');
       else if (!/^3\d{13}3$/.test(form.vatNumber.trim()))
@@ -229,6 +237,8 @@ export default function Register() {
         taxStartDate: form.taxStartDate,
         isVatRegistered: form.isVatRegistered,
       },
+      acceptedTerms: form.acceptedTerms,
+      termsVersion: TERMS_VERSION,
     };
 
     try {
@@ -257,7 +267,9 @@ export default function Register() {
 
         /* Send them back to the step that holds the problem. */
         const field = entries[0][0];
-        setStep(OWNER_FIELDS.includes(field) ? 0 : TAX_FIELDS.includes(field) ? 2 : 1);
+        setStep(
+          OWNER_FIELDS.includes(field) ? 0 : TAX_FIELDS.includes(field) ? 2 : field === 'acceptedTerms' ? 3 : 1,
+        );
         setTouched((current) => ({ ...current, [field]: true }));
       } else {
         /* No field to point at: show it on the review step rather than
@@ -538,24 +550,26 @@ export default function Register() {
             />
           </div>
 
+          <FormField
+            label={t('auth.register.fields.crNumber')}
+            required
+            error={errorFor('crNumber')}
+            help={t('auth.register.fields.crHelp')}
+          >
+            <Input
+              inputSize="sm"
+              dir="ltr"
+              inputMode="numeric"
+              maxLength={10}
+              value={form.crNumber}
+              onChange={(e) => set('crNumber', e.target.value)}
+              onBlur={blur('crNumber')}
+              placeholder="1010123456"
+            />
+          </FormField>
+
           {form.isVatRegistered ? (
             <>
-              <FormField
-                label={t('auth.register.fields.crNumber')}
-                required
-                error={errorFor('crNumber')}
-                help={t('auth.register.fields.crHelp')}
-              >
-                <Input
-                  inputSize="sm"
-                  dir="ltr"
-                  inputMode="numeric"
-                  value={form.crNumber}
-                  onChange={(e) => set('crNumber', e.target.value)}
-                  onBlur={blur('crNumber')}
-                  placeholder="1010123456"
-                />
-              </FormField>
 
               <FormField
                 label={t('auth.register.fields.vatNumber')}
@@ -597,6 +611,7 @@ export default function Register() {
       id: 'review',
       title: t('auth.register.steps.review'),
       description: t('auth.register.hints.review'),
+      validate: () => validation.acceptedTerms ?? null,
       content: (
         <div className="space-y-3">
           {Object.keys(serverErrors).length > 0 && (
@@ -651,6 +666,7 @@ export default function Register() {
                     },
                   ]
                 : [
+                    { label: t('auth.register.fields.crNumber'), value: form.crNumber || '—' },
                     {
                       label: t('auth.register.fields.vatRegistered'),
                       value: t('auth.register.review.notRegistered'),
@@ -672,6 +688,35 @@ export default function Register() {
               </dl>
             </div>
           ))}
+
+          <div
+            className={cn(
+              'rounded-md border bg-surface px-4 py-3',
+              serverErrors.acceptedTerms ? 'border-danger-300' : 'border-ink-200',
+            )}
+          >
+            <Checkbox
+              checked={form.acceptedTerms}
+              onChange={(e) => set('acceptedTerms', e.target.checked)}
+              aria-required
+              aria-invalid={Boolean(serverErrors.acceptedTerms) || undefined}
+              label={
+                <>
+                  {t('auth.register.terms.before')}{' '}
+                  <LegalLink href={TERMS_URL}>{t('auth.register.terms.terms')}</LegalLink>{' '}
+                  {t('auth.register.terms.and')}{' '}
+                  <LegalLink href={PRIVACY_URL}>{t('auth.register.terms.privacy')}</LegalLink>
+                  {t('auth.register.terms.after')}
+                  <span className="text-danger-600"> *</span>
+                </>
+              }
+            />
+            {serverErrors.acceptedTerms && (
+              <p className="mt-1.5 text-xs text-danger-600" role="alert">
+                {serverErrors.acceptedTerms}
+              </p>
+            )}
+          </div>
         </div>
       ),
     },
@@ -703,5 +748,21 @@ export default function Register() {
         />
       </div>
     </AuthLayout>
+  );
+}
+
+/** A link to a legal page, opened beside the form so the wizard keeps its place. */
+function LegalLink({ href, children }: { href: string; children: ReactNode }) {
+  if (!href) return <span className="font-medium text-ink-900">{children}</span>;
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="font-medium text-brand-600 underline-offset-2 hover:underline"
+      onClick={(e) => e.stopPropagation()}
+    >
+      {children}
+    </a>
   );
 }

@@ -91,6 +91,16 @@ export interface Sale extends Timestamped {
   changeH: number;
   status: SaleStatus;
   soldAt: string;
+  /**
+   * A sale a device took offline: when the till took it. soldAt stays the
+   * invoice's own time (when the server issued it). Null for online sales.
+   */
+  takenAt?: string | null;
+  /**
+   * The ZATCA QR payload (base64 TLV) the server fixed when it wrote the
+   * sale; printed as the receipt's QR. Null when the company had no VAT number.
+   */
+  zatcaQr?: string | null;
   /** Set only when the sale is voided — who, when, and why. */
   voidReason?: string;
   voidedBy?: string;

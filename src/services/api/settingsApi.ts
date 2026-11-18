@@ -28,7 +28,15 @@ export interface ApiCompany {
   phone: string;
   email: string;
   website: string;
-  address: { street: string; district: string; city: string; postalCode: string; country: string };
+  address: {
+    street: string;
+    district: string;
+    city: string;
+    postalCode: string;
+    country: string;
+    buildingNumber?: string;
+    additionalNumber?: string;
+  };
   social: Record<string, string>;
   createdAt: string;
   updatedAt: string;

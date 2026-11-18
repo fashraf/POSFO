@@ -95,7 +95,9 @@ export function CartPanel({
       </header>
 
       {/* Lines */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      {/* On a phone the cart is stacked under the products; without a floor
+          the lines collapsed to nothing between the header and the totals. */}
+      <div className={cn('min-h-0 flex-1 overflow-y-auto', !cart.isEmpty && 'min-h-[5.5rem] lg:min-h-0')}>
         {cart.isEmpty ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 py-12 text-center">
             <span

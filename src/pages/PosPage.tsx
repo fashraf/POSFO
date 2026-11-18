@@ -166,7 +166,8 @@ export default function PosPage() {
 
     if (itemResult.ok) setItems(itemResult.data);
     if (categoryResult.ok) setCategories(categoryResult.data);
-    if (customerResult.ok) setCustomers(customerResult.data);
+    /* A deactivated customer is not offered at the till. */
+    if (customerResult.ok) setCustomers(customerResult.data.filter((customer) => customer.status !== 'inactive'));
     if (printGroupResult.ok) setPrintGroups(printGroupResult.data);
     if (staffResult.ok) setStaff(staffResult.data);
 
@@ -756,7 +757,7 @@ export default function PosPage() {
   /* Fills the shell exactly: header (3rem) plus page padding (1.5rem). No page
      scrolling — only the product grid and the cart scroll, internally. */
   return (
-    <div className="flex h-[calc(100svh-4.5rem)] min-h-[34rem] flex-col gap-2">
+    <div className="h-workspace flex min-h-[30rem] flex-col gap-2">
       {/* Scan bar and today's running totals */}
       {/* Search and categories share one row: search takes 5 of 12 columns,
           the rail takes the rest and scrolls. Stacking them cost a whole row
@@ -782,7 +783,9 @@ export default function PosPage() {
 
       {/* Grid + cart. The cart is a fixed rail on desktop and stacks below on
           narrow screens, where the whole page scrolls instead. */}
-      <div className="grid min-h-0 flex-1 gap-2 lg:grid-cols-[minmax(0,1fr)_20rem] xl:grid-cols-[minmax(0,1fr)_22rem]">
+      {/* Below lg the grid and the cart stack: the products take what is left
+          and scroll, the cart keeps its lines and Charge in view. */}
+      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto] gap-2 lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-1 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <ProductGrid
           items={visibleItems}
           loading={loading}

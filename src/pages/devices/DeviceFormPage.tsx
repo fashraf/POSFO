@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Check, Copy, KeyRound } from 'lucide-react';
 import {
@@ -20,12 +20,17 @@ import { ROUTES } from '@/routes/paths';
 export default function DeviceFormPage() {
   const navigate = useNavigate();
   const { error: showError } = useToast();
-  const { branches } = useSession();
+  const { branches, activeBranch } = useSession();
 
   const [deviceId, setDeviceId] = useState('');
   const [deviceName, setDeviceName] = useState('');
   const [deviceModel, setDeviceModel] = useState('T5930');
-  const [branchId, setBranchId] = useState(branches[0]?.id ?? '');
+  /* The branch picked in the header: that is where the admin is working. */
+  const [branchId, setBranchId] = useState(activeBranch?.id ?? branches[0]?.id ?? '');
+  /* Branches can arrive after the form opens; fill the default once they do. */
+  useEffect(() => {
+    setBranchId((current) => current || activeBranch?.id || branches[0]?.id || '');
+  }, [activeBranch, branches]);
   const [location, setLocation] = useState('');
   const [description, setDescription] = useState('');
   const [paperWidth, setPaperWidth] = useState('80');

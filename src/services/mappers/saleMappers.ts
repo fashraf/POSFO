@@ -124,6 +124,8 @@ export function toSale(row: Row, lines: Row[] = [], payments: Row[] = []): Sale 
 
     status: str(pick(row, 'status'), 'completed') as SaleStatus,
     soldAt: iso(pick(row, 'soldAt') ?? pick(row, 'soldAtUtc')),
+    takenAt: iso(pick(row, 'takenAt') ?? pick(row, 'takenAtUtc')) || null,
+    zatcaQr: str(pick(row, 'zatcaQrPayload')) || null,
 
     lines: mappedLines,
     payments: mappedPayments,

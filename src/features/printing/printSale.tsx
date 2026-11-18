@@ -127,6 +127,7 @@ export async function printSaleDocument(document: PrintDocument, sale: Sale, cha
       }}
       payments={sale.payments}
       changeH={changeH}
+      zatcaQr={sale.zatcaQr}
     />,
     { paperSize: template.paperSize },
   );

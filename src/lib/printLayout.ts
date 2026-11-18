@@ -87,11 +87,13 @@ function measure(root: HTMLElement): PrintLayout {
     }
   }
 
-  /* The logo, fetched and drawn by the app. */
+  /* The logo and the ZATCA QR, fetched and drawn by the app. */
   for (const image of Array.from(root.querySelectorAll('img'))) {
     const r = image.getBoundingClientRect();
     const src = image.currentSrc || image.src;
-    if (r.width > 0 && r.height > 0 && src) layout.images.push({ ...box(r), src });
+    if (r.width > 0 && r.height > 0 && src) {
+      layout.images.push({ ...box(r), src, ...(image.hasAttribute('data-print-crisp') ? { crisp: true } : {}) });
+    }
   }
 
   return layout;

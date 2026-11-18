@@ -25,6 +25,8 @@ function toProfile(row: ApiCompany): CompanyProfile {
       city: row.address.city,
       postalCode: row.address.postalCode,
       country: row.address.country,
+      buildingNumber: row.address.buildingNumber ?? '',
+      additionalNumber: row.address.additionalNumber ?? '',
     },
     /* The server always sends every platform it knows, "" when unset. */
     social: {

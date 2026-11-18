@@ -56,6 +56,15 @@ const KINDS: TransactionKind[] = [
   'manual',
 ];
 
+/** Entries posted by a sale, return or expense: reversed through that record, not here. */
+const SOURCE_OWNED: ReadonlySet<TransactionKind> = new Set<TransactionKind>([
+  'sale',
+  'return',
+  'void',
+  'expense',
+  'expense_recognition',
+]);
+
 export default function LedgerPage() {
   const { t } = useTranslation();
   const { language } = useI18n();
@@ -317,11 +326,21 @@ export default function LedgerPage() {
         title={selected ? t('ledger.detail.title', { reference: selected.reference }) : ''}
         description={selected ? formatDate(selected.postedAt, { language, withTime: true }) : ''}
         footer={
-          selected && !selected.reversedByEntryId && !selected.reversesEntryId ? (
+          !selected || selected.reversedByEntryId || selected.reversesEntryId ? undefined : SOURCE_OWNED.has(
+              selected.kind,
+            ) ? (
+            /* Undone where it came from, which also restores stock, the
+               invoice and the customer's balance. */
+            <p className="me-auto text-xs text-ink-500">
+              {selected.kind === 'expense' || selected.kind === 'expense_recognition'
+                ? t('ledger.sourceOwned.expense')
+                : t('ledger.sourceOwned.sale')}
+            </p>
+          ) : (
             <Button variant="danger" leadingIcon={<RotateCcw />} onClick={() => setReversing(true)}>
               {t('ledger.reverse')}
             </Button>
-          ) : undefined
+          )
         }
       >
         {selected && (

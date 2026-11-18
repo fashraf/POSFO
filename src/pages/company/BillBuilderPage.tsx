@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Printer, Save } from 'lucide-react';
 import {
@@ -39,6 +39,9 @@ export default function BillBuilderPage({ mode }: { mode: 'create' | 'edit' }) {
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<TabValue>('paper');
   const [saving, setSaving] = useState(false);
+  /* Shown on the field itself, not only in a toast across the screen. */
+  const [nameError, setNameError] = useState<string | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
   const [groups, setGroups] = useState<PrintGroup[]>([]);
 
   const load = useCallback(async () => {
@@ -83,6 +86,12 @@ export default function BillBuilderPage({ mode }: { mode: 'create' | 'edit' }) {
 
   async function save() {
     if (!template) return;
+    if (!template.name.trim()) {
+      setNameError(t('bills.nameRequired'));
+      nameRef.current?.focus();
+      return;
+    }
+    setNameError(null);
     setSaving(true);
 
     const { id: _id, createdAt: _c, updatedAt: _u, ...input } = template;
@@ -98,6 +107,11 @@ export default function BillBuilderPage({ mode }: { mode: 'create' | 'edit' }) {
       toast.success(mode === 'edit' ? t('bills.toast.updated') : t('bills.toast.created'));
       navigate('/bills');
     } else {
+      const fieldMessage = result.error.fieldErrors?.name?.[0];
+      if (fieldMessage) {
+        setNameError(result.error.message || fieldMessage);
+        nameRef.current?.focus();
+      }
       toast.error(t('bills.toast.failed'), result.error.message);
     }
   }
@@ -183,11 +197,15 @@ export default function BillBuilderPage({ mode }: { mode: 'create' | 'edit' }) {
             {/* What this template prints comes first: it changes what the rest
                 of the options even mean. */}
             <div className="grid gap-3 border-b border-dashed border-ink-200 pb-3 sm:grid-cols-2">
-              <FormField label={t('bills.name')} required>
+              <FormField label={t('bills.name')} required error={nameError ?? undefined}>
                 <Input
+                  ref={nameRef}
                   inputSize="sm"
                   value={template.name}
-                  onChange={(event) => set('name', event.target.value)}
+                  onChange={(event) => {
+                    set('name', event.target.value);
+                    if (nameError) setNameError(null);
+                  }}
                   placeholder="Kitchen ticket"
                 />
               </FormField>

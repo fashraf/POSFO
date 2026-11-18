@@ -42,6 +42,8 @@ export {
 export { discountService, type ResolvedDiscount } from './discountService';
 export { kitchenService } from './kitchenService';
 export { billTemplateService, companyService } from './companyService';
+export { zatcaService } from './zatcaService';
+export type { ZatcaOnboardingResult, ZatcaProblem, ZatcaReadiness, ZatcaUnit } from './zatcaService';
 export { notificationService } from './notificationService';
 export { printGroupService, printService } from './printService';
 export { settingsService } from './settingsService';

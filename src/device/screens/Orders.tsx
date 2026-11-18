@@ -81,6 +81,8 @@ export default function Orders({ onNewOrder }: { onNewOrder: () => void }) {
    * All three, because "12:30" alone does not say which day and "20 min ago"
    * alone does not survive being read an hour later.
    */
+  const clock = (iso: string) =>
+    new Date(iso).toLocaleTimeString(lang === 'ar' ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
   const stamp = (iso: string) => {
     const d = new Date(iso);
     const mins = Math.round((Date.now() - d.getTime()) / 60000);
@@ -270,6 +272,14 @@ export default function Orders({ onNewOrder }: { onNewOrder: () => void }) {
             <Sheet title={<OrderTitle order={open} />} onClose={() => setOpen(null)}>
               {!open.id && (
                 <p style={{ marginBlockEnd: 9, color: 'var(--nz-warning)', fontWeight: 600 }}>{t.provisionalLong}</p>
+              )}
+              {/* Taken offline: the time shown is when the customer paid; the
+                  invoice is dated when the server issued it, on sync. */}
+              {open.issuedAt && (
+                <p style={{ marginBlockEnd: 9, color: 'var(--nz-text-2)' }}>
+                  {t.takenOffline} <span className="nz-amt">{clock(open.at)}</span> · {t.invoiceIssued}{' '}
+                  <span className="nz-amt">{clock(open.issuedAt)}</span>
+                </p>
               )}
               {/* A table, not a list: name, quantity, unit cost, line total. */}
               <div style={{ display: 'flex', gap: 9, paddingBlockEnd: 5, borderBlockEnd: '1px solid var(--nz-line)', color: 'var(--nz-text-3)' }}>

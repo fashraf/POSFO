@@ -122,6 +122,8 @@ export interface DeviceOrder extends DeviceTotals {
   id: string | null;
   saleId: string | null;
   at: string;
+  /** Taken offline and sent later: when the server issued the invoice. */
+  issuedAt?: string | null;
   /** Empty on list rows until opened — the list carries headers only. */
   lines: DeviceLine[];
   payment: DevicePayment;
@@ -262,7 +264,10 @@ export function fromSale(sale: Sale, localId?: string): DeviceOrder {
     localId: localId ?? sale.id,
     id: sale.invoiceNumber,
     saleId: sale.id,
-    at: sale.soldAt,
+    /* When the customer paid: for an order taken offline, the till's time,
+       not the later moment the server issued the invoice. */
+    at: sale.takenAt || sale.soldAt,
+    issuedAt: sale.takenAt ? sale.soldAt : null,
     lines: (sale.lines ?? []).map((line) => ({
       id: line.itemId,
       cat: null,
@@ -332,6 +337,9 @@ export function buildRequest(order: DeviceOrder, branchId: string | null): Commi
     approverPassword: null,
     orderType: null,
     overrideReason: null,
+    /* When the customer paid. The server keeps it only if the order reaches
+       it late (taken offline); sent online, it is now anyway. */
+    takenAt: order.at,
     lines: toSaleLines(order.lines).map((line) => ({
       itemId: line.itemId,
       quantity: line.quantity,

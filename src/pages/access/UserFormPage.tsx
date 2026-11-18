@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useSession } from '@/contexts/SessionContext';
 import { ArrowLeft, Check, Minus, Plus, Save, ShieldAlert } from 'lucide-react';
 import {
   DatePicker,
@@ -130,6 +131,12 @@ export default function UserFormPage({ mode }: { mode: 'create' | 'edit' }) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
+  /* A new user starts at the branch picked in the header. Read through a ref
+     so switching branches does not reload (and wipe) a half-filled form. */
+  const { activeBranch } = useSession();
+  const activeBranchId = useRef<string | null>(activeBranch?.id ?? null);
+  activeBranchId.current = activeBranch?.id ?? null;
+
   const load = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
@@ -174,7 +181,8 @@ export default function UserFormPage({ mode }: { mode: 'create' | 'edit' }) {
       }
     } else if (roleResult.ok && branchResult.ok) {
       const firstInternal = roleResult.data.find((role) => !role.external);
-      const firstBranch = branchResult.data[0];
+      const firstBranch =
+        branchResult.data.find((branch) => branch.id === activeBranchId.current) ?? branchResult.data[0];
       setForm((current) => ({
         ...current,
         roleId: firstInternal?.id ?? roleResult.data[0]?.id ?? '',
@@ -280,9 +288,28 @@ export default function UserFormPage({ mode }: { mode: 'create' | 'edit' }) {
     setErrors({});
   }
 
+  /** Every field marked required, checked before anything is sent. */
+  function validate(): Record<string, string> {
+    const found: Record<string, string> = {};
+    if (!form.firstName.trim()) found.firstName = t('users.errors.firstName');
+    if (!form.lastName.trim()) found.lastName = t('users.errors.lastName');
+    if (!form.nameAr.trim()) found.nameAr = t('users.errors.nameAr');
+    if (!/^[a-z0-9._-]{3,}$/i.test(form.username.trim())) found.username = t('users.errors.username');
+    if (mode === 'create' && !form.password) found.password = t('users.errors.password');
+    else if (form.password && form.password.length < 8) found.password = t('users.errors.passwordShort');
+    if (form.password && form.password !== form.confirmPassword) found.confirmPassword = t('users.passwordMismatch');
+    if (!form.roleId) found.roleId = t('users.errors.role');
+    if (form.branchIds.length === 0) found.branchIds = t('users.errors.branches');
+    if (!form.email.trim()) found.email = t('users.errors.email');
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) found.email = t('users.errors.emailInvalid');
+    return found;
+  }
+
   async function save() {
-    if (form.password && form.password !== form.confirmPassword) {
-      setErrors({ confirmPassword: t('users.passwordMismatch') });
+    const found = validate();
+    if (Object.keys(found).length > 0) {
+      setErrors(found);
+      toast.error(t('users.toast.failed'), t('users.errors.fixBelow'));
       return;
     }
 

@@ -20,3 +20,12 @@ export const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL ?? '';
 export const APP_ENV: string = import.meta.env.MODE;
 
 export const IS_PRODUCTION: boolean = import.meta.env.PROD;
+
+/**
+ * The legal pages a business accepts when it registers. Set them to the
+ * published pages; blank shows the names without a link.
+ */
+export const TERMS_URL: string = import.meta.env.VITE_TERMS_URL ?? '';
+export const PRIVACY_URL: string = import.meta.env.VITE_PRIVACY_URL ?? '';
+/** Recorded with the acceptance, so a later revision can tell who accepted which. */
+export const TERMS_VERSION: string = import.meta.env.VITE_TERMS_VERSION || '2026-11';

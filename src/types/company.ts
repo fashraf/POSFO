@@ -6,6 +6,10 @@ export interface CompanyAddress {
   city: string;
   postalCode: string;
   country: string;
+  /** National address building number, 4 digits; ZATCA states it as the seller's (KSA-17). */
+  buildingNumber: string;
+  /** National address additional number, 4 digits (KSA-23). */
+  additionalNumber: string;
 }
 
 export interface CompanySocial {

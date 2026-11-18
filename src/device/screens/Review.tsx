@@ -6,6 +6,22 @@ import { Money, Sheet, Stepper } from '../components/ui';
 const METHODS: PayMethod[] = ['cash', 'card', 'both'];
 
 /** Quantities, the breakdown, and payment. */
+/**
+ * A typed amount in halalas: digits with up to two decimals ("12", "12.5",
+ * ".50"). Arabic-Indic digits and the Arabic decimal mark are accepted, as the
+ * on-screen keyboard may give them. Blank is 0; anything else is null.
+ */
+export function parseAmountH(input: string): number | null {
+  const text = String(input)
+    .trim()
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/\u066B/g, '.');
+  if (text === '') return 0;
+  if (!/^(\d+(\.\d{0,2})?|\.\d{1,2})$/.test(text)) return null;
+  return Math.round(parseFloat(text) * 100);
+}
+
 export default function Review({ onBack, onPlaced }: { onBack: () => void; onPlaced: (order: DeviceOrder) => void }) {
   const {
     t, lang, lines, setQty, clear, totals, discount, placeOrder, confirmPayment, reloadCatalog,
@@ -77,7 +93,13 @@ export default function Review({ onBack, onPlaced }: { onBack: () => void; onPla
 
   /* Parsed only when read. The field holds a plain string while typing —
      reformatting mid-entry is what makes amount inputs unusable. */
-  const toH = (s: string) => Math.round((parseFloat(String(s).replace(/[^\d.]/g, '')) || 0) * 100);
+  /* Blank is zero (nothing entered yet); anything that is not a plain amount
+     is refused rather than read as the digits in it ("1.5abc" is not 1.50). */
+  const toH = (s: string) => parseAmountH(s) ?? 0;
+  const badAmount = (s: string) => parseAmountH(s) === null;
+  const cashBad = method !== 'card' && badAmount(cashIn);
+  const cardBad = method === 'both' && badAmount(cardIn);
+  const openingBad = badAmount(openingCash);
 
   const pay = useMemo(() => {
     if (method === 'card') return { card: totals.totalH, cash: 0, sum: totals.totalH, cashNeeded: 0 };
@@ -93,9 +115,14 @@ export default function Review({ onBack, onPlaced }: { onBack: () => void; onPla
     return { card, cash, sum: card + cash, cashNeeded: Math.max(0, totals.totalH - card) };
   }, [method, cashIn, cardIn, totals.totalH]);
 
+  /* A card is charged exactly what it is entered as, so more than the total
+     cannot be quietly capped: the cashier would charge the card the larger
+     amount. Refused here, and by the server (52031). */
+  const cardOver = method === 'both' && toH(cardIn) > totals.totalH;
+
   const shortH = Math.max(0, totals.totalH - pay.sum);
   const changeH = Math.max(0, pay.sum - totals.totalH);
-  const canPlace = totals.count > 0 && shortH === 0 && !busy;
+  const canPlace = totals.count > 0 && shortH === 0 && !cardOver && !cashBad && !cardBad && !busy;
 
   const place = async () => {
     setBusy(true);
@@ -214,6 +241,9 @@ export default function Review({ onBack, onPlaced }: { onBack: () => void; onPla
                           inputMode="decimal"
                           dir="ltr"
                           placeholder="0.00"
+                          aria-invalid={cardOver || cardBad || undefined}
+                          aria-describedby={cardOver || cardBad ? 'nz-card-err' : undefined}
+                          style={cardOver || cardBad ? { borderColor: 'var(--nz-danger)' } : undefined}
                         />
                       </div>
                       <div>
@@ -223,6 +253,12 @@ export default function Review({ onBack, onPlaced }: { onBack: () => void; onPla
                         </p>
                       </div>
                     </div>
+
+                    {(cardOver || cardBad) && (
+                      <p id="nz-card-err" className="nz-err" role="alert">
+                        {cardBad ? t.amountInvalid : t.cardOverTotal}
+                      </p>
+                    )}
 
                     <div>
                       <label className="nz-label" htmlFor="nz-cash">{t.cashReceived}</label>
@@ -234,7 +270,15 @@ export default function Review({ onBack, onPlaced }: { onBack: () => void; onPla
                         inputMode="decimal"
                         dir="ltr"
                         placeholder="0.00"
+                        aria-invalid={cashBad || undefined}
+                        aria-describedby={cashBad ? 'nz-cash-err' : undefined}
+                        style={cashBad ? { borderColor: 'var(--nz-danger)' } : undefined}
                       />
+                      {cashBad && (
+                        <p id="nz-cash-err" className="nz-err" role="alert">
+                          {t.amountInvalid}
+                        </p>
+                      )}
                     </div>
                   </>
                 )}
@@ -250,13 +294,21 @@ export default function Review({ onBack, onPlaced }: { onBack: () => void; onPla
                       inputMode="decimal"
                       dir="ltr"
                       placeholder="0.00"
+                      aria-invalid={cashBad || undefined}
+                      aria-describedby={cashBad ? 'nz-cash2-err' : undefined}
+                      style={cashBad ? { borderColor: 'var(--nz-danger)' } : undefined}
                     />
+                    {cashBad && (
+                      <p id="nz-cash2-err" className="nz-err" role="alert">
+                        {t.amountInvalid}
+                      </p>
+                    )}
                   </div>
                 )}
 
                 {/* Change beside the total. Green once the order is covered —
                     the cashier's cue that they can hand it over. */}
-                {method !== 'card' && (
+                {method !== 'card' && !cashBad && !cardBad && (
                   <div className="nz-halves">
                     <Figure
                       label={shortH ? t.shortBy : t.changeDue}
@@ -338,7 +390,14 @@ export default function Review({ onBack, onPlaced }: { onBack: () => void; onPla
             dir="ltr"
             placeholder="0.00"
             autoFocus
+            aria-invalid={openingBad || undefined}
+            style={openingBad ? { borderColor: 'var(--nz-danger)' } : undefined}
           />
+          {openingBad && (
+            <p className="nz-err" role="alert">
+              {t.amountInvalid}
+            </p>
+          )}
           {drawerError && (
             <p className="nz-err" role="alert">
               {drawerError}
@@ -348,7 +407,7 @@ export default function Review({ onBack, onPlaced }: { onBack: () => void; onPla
             <button className="nz-btn nz-btn-ghost" onClick={() => setOpeningDrawer(false)}>
               {t.cancel}
             </button>
-            <button className="nz-btn" disabled={drawerBusy || !branchId} onClick={() => void openDrawer()}>
+            <button className="nz-btn" disabled={drawerBusy || !branchId || openingBad} onClick={() => void openDrawer()}>
               {drawerBusy ? t.opening : t.openDrawer}
             </button>
           </div>

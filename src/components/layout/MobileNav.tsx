@@ -33,7 +33,8 @@ export function MobileNav() {
                 end={item.end}
                 className={({ isActive }) =>
                   cn(
-                    'flex flex-col items-center gap-1 px-1 py-2.5 text-2xs font-medium transition-colors',
+                    /* A fixed height: .h-workspace subtracts exactly this. */
+                    'flex h-[3.75rem] flex-col items-center justify-center gap-1 px-1 text-2xs font-medium transition-colors',
                     isActive ? 'text-brand-700' : 'text-ink-500',
                   )
                 }
@@ -44,7 +45,7 @@ export function MobileNav() {
                       aria-hidden
                       className={cn('h-5 w-5', isActive ? 'text-brand-600' : 'text-ink-400')}
                     />
-                    <span className="truncate">{t(item.labelKey)}</span>
+                    <span className="max-w-full truncate">{t(item.labelKey)}</span>
                   </>
                 )}
               </NavLink>

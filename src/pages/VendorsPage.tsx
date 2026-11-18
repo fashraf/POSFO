@@ -4,13 +4,17 @@ import {
   ArrowUpRight,
   Building2,
   HandCoins,
+  Pencil,
   Plus,
+  Power,
   ShoppingBasket,
   Wallet,
 } from 'lucide-react';
 import {
   Alert,
+  Badge,
   Button,
+  ConfirmDialog,
   CurrencyDisplay,
   Drawer,
   EmptyState,
@@ -45,6 +49,7 @@ import { useDisclosure } from '@/hooks/useDisclosure';
 import { useToast } from '@/contexts/ToastContext';
 import { useI18n, useTranslation } from '@/i18n';
 import { cn } from '@/lib/cn';
+import { isValidPhone, normalisePhone } from '@/lib/phone';
 import { formatDate, formatNumber, fromMinorUnits, toMinorUnits } from '@/lib/format';
 import { safeCall, vendorService, type VendorInput } from '@/services';
 import type { Vendor } from '@/types/catalog';
@@ -105,6 +110,10 @@ export default function VendorsPage() {
   /* A refusal that belongs to no field on the form. */
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  /* The vendor being edited; null while the wizard adds one. */
+  const [editingVendor, setEditingVendor] = useState<VendorRow | null>(null);
+  const [confirmingDeactivate, setConfirmingDeactivate] = useState(false);
+  const [togglingActive, setTogglingActive] = useState(false);
 
   /* Payment state */
   const [paying, setPaying] = useState(false);
@@ -116,7 +125,8 @@ export default function VendorsPage() {
   const load = useCallback(async () => {
     setLoading(true);
     const [listResult, summaryResult] = await Promise.all([
-      safeCall(() => vendorService.list()),
+      /* Inactive ones too, so they can be found and reactivated. */
+      safeCall(() => vendorService.list({ includeInactive: true })),
       safeCall(() => vendorService.summary()),
     ]);
     if (listResult.ok) setVendors(listResult.data);
@@ -131,10 +141,22 @@ export default function VendorsPage() {
   useEffect(() => {
     if (!wizard.isOpen) return;
     setStep(0);
-    setForm(EMPTY_FORM);
+    setForm(
+      editingVendor
+        ? {
+            nameAr: editingVendor.nameAr,
+            nameEn: editingVendor.nameEn,
+            contactPerson: editingVendor.contactPerson,
+            phone: editingVendor.phone,
+            email: editingVendor.email,
+            vatNumber: editingVendor.vatNumber,
+            city: editingVendor.city,
+          }
+        : EMPTY_FORM,
+    );
     setErrors({});
     setFormError(null);
-  }, [wizard.isOpen]);
+  }, [wizard.isOpen, editingVendor]);
 
   useEffect(() => {
     if (!paying) return;
@@ -181,10 +203,18 @@ export default function VendorsPage() {
     setFormError(null);
 
     try {
-      await vendorService.create(form as VendorInput);
-      toast.success(t('vendors.toast.created'));
+      const input: VendorInput = { ...form, phone: normalisePhone(form.phone) };
+      if (editingVendor) {
+        const updated = await vendorService.update(editingVendor.id, input);
+        toast.success(t('vendors.toast.updated'));
+        if (selected?.id === editingVendor.id) setSelected(updated);
+      } else {
+        await vendorService.create(input);
+        toast.success(t('vendors.toast.created'));
+      }
       await load();
       wizard.close();
+      setEditingVendor(null);
     } catch (caught) {
       const failure = caught as { fieldErrors?: Record<string, string[]>; message?: string };
       const fieldEntries = Object.entries(failure.fieldErrors ?? {}).filter(
@@ -223,6 +253,21 @@ export default function VendorsPage() {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function setVendorActive(active: boolean) {
+    if (!selected) return;
+    setTogglingActive(true);
+    const result = await safeCall(() => vendorService.setStatus(selected.id, active ? 'active' : 'inactive'));
+    setTogglingActive(false);
+    if (!result.ok) {
+      toast.error(t('vendors.toast.failed'), result.error.message);
+      return;
+    }
+    setConfirmingDeactivate(false);
+    setSelected(result.data);
+    toast.success(active ? t('vendors.toast.reactivated') : t('vendors.toast.deactivated'));
+    await load();
   }
 
   async function submitPayment() {
@@ -314,7 +359,12 @@ export default function VendorsPage() {
         id: 'contact',
         title: t('vendors.wizard.steps.contact'),
         description: t('vendors.wizard.steps.contactHint'),
-        validate: () => (!form.phone.trim() ? t('vendors.wizard.needPhone') : null),
+        validate: () =>
+          !form.phone.trim()
+            ? t('vendors.wizard.needPhone')
+            : !isValidPhone(form.phone)
+              ? t('customers.wizard.phoneInvalid')
+              : null,
         content: (
           <div className="space-y-4">
             <FormField label={t('vendors.columns.contact')} showOptional>
@@ -326,9 +376,19 @@ export default function VendorsPage() {
             </FormField>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <FormField label={t('users.fields.phone')} required error={errors.phone}>
+              <FormField
+                label={t('users.fields.phone')}
+                required
+                error={
+                  errors.phone ??
+                  (form.phone.trim() && !isValidPhone(form.phone) ? t('customers.wizard.phoneInvalid') : undefined)
+                }
+                help={t('customers.wizard.phoneHelp')}
+              >
                 <Input
                   dir="ltr"
+                  type="tel"
+                  inputMode="tel"
                   value={form.phone}
                   onChange={(e) => set('phone', e.target.value)}
                   placeholder="+966 11 456 7890"
@@ -395,7 +455,10 @@ export default function VendorsPage() {
         title={t('vendors.title')}
         description={t('vendors.description')}
         actions={
-          <Button leadingIcon={<Plus />} onClick={wizard.open}>
+          <Button leadingIcon={<Plus />} onClick={() => {
+            setEditingVendor(null);
+            wizard.open();
+          }}>
             {t('vendors.add')}
           </Button>
         }
@@ -464,7 +527,10 @@ export default function VendorsPage() {
                     icon={<Building2 />}
                     title={t('vendors.empty.title')}
                     description={t('vendors.empty.description')}
-                    action={<Button onClick={wizard.open}>{t('vendors.add')}</Button>}
+                    action={<Button onClick={() => {
+            setEditingVendor(null);
+            wizard.open();
+          }}>{t('vendors.add')}</Button>}
                   />
                 </TableEmptyRow>
               ) : (
@@ -507,10 +573,13 @@ export default function VendorsPage() {
       {/* Wizard */}
       <Modal
         open={wizard.isOpen}
-        onClose={wizard.close}
+        onClose={() => {
+          wizard.close();
+          setEditingVendor(null);
+        }}
         size="lg"
         dismissible={!submitting}
-        title={t('vendors.wizard.title')}
+        title={editingVendor ? t('vendors.wizard.editTitle') : t('vendors.wizard.title')}
       >
         <div className="min-h-[22rem]">
           {formError && (
@@ -523,9 +592,12 @@ export default function VendorsPage() {
             currentIndex={step}
             onStepChange={setStep}
             onComplete={createVendor}
-            onCancel={wizard.close}
+            onCancel={() => {
+              wizard.close();
+              setEditingVendor(null);
+            }}
             submitting={submitting}
-            completeLabel={t('vendors.add')}
+            completeLabel={editingVendor ? t('common.saveChanges') : t('vendors.add')}
           />
         </div>
       </Modal>
@@ -535,13 +607,50 @@ export default function VendorsPage() {
         open={detail.isOpen}
         onClose={detail.close}
         size="lg"
-        title={selected ? nameOf(selected) : ''}
+        title={
+          selected ? (
+            <span className="flex items-center gap-2">
+              {nameOf(selected)}
+              {selected.status === 'inactive' && <Badge tone="neutral">{t('customers.detail.inactive')}</Badge>}
+            </span>
+          ) : (
+            ''
+          )
+        }
         description={selected?.contactPerson || selected?.phone}
         footer={
-          selected && selected.balanceH > 0 ? (
-            <Button leadingIcon={<HandCoins />} onClick={() => setPaying(true)}>
-              {t('vendors.detail.recordPayment')}
-            </Button>
+          selected ? (
+            <>
+              {selected.status === 'inactive' ? (
+                <Button
+                  variant="outline"
+                  leadingIcon={<Power />}
+                  loading={togglingActive}
+                  onClick={() => void setVendorActive(true)}
+                >
+                  {t('customers.detail.reactivate')}
+                </Button>
+              ) : (
+                <Button variant="outline" leadingIcon={<Power />} onClick={() => setConfirmingDeactivate(true)}>
+                  {t('customers.detail.deactivate')}
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                leadingIcon={<Pencil />}
+                onClick={() => {
+                  setEditingVendor(selected);
+                  wizard.open();
+                }}
+              >
+                {t('customers.detail.edit')}
+              </Button>
+              {selected.balanceH > 0 && (
+                <Button leadingIcon={<HandCoins />} onClick={() => setPaying(true)}>
+                  {t('vendors.detail.recordPayment')}
+                </Button>
+              )}
+            </>
           ) : undefined
         }
       >
@@ -746,6 +855,15 @@ export default function VendorsPage() {
           onCancel={() => setConfirmingPayment(false)}
         />
       )}
+      <ConfirmDialog
+        open={confirmingDeactivate}
+        onClose={() => setConfirmingDeactivate(false)}
+        onConfirm={() => void setVendorActive(false)}
+        loading={togglingActive}
+        title={t('vendors.confirm.deactivateTitle')}
+        description={t('vendors.confirm.deactivateDescription')}
+        confirmLabel={t('customers.detail.deactivate')}
+      />
     </div>
   );
 }

@@ -24,6 +24,7 @@ export const ROUTES = {
   roles: '/roles',
   roleNew: '/roles/new',
   company: '/company-profile',
+  zatca: '/zatca',
   billBuilder: '/bill-builder',
   settings: '/settings',
   audit: '/audit',

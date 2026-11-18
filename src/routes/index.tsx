@@ -3,7 +3,7 @@ import { createBrowserRouter } from 'react-router-dom';
 import { AppLayout } from '@/components/layout';
 import { LoadingState } from '@/components/ui';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
-import { ProtectedRoute, PublicOnlyRoute } from './ProtectedRoute';
+import { LandingRedirect, ProtectedRoute, PublicOnlyRoute } from './ProtectedRoute';
 import { ROUTES } from './paths';
 
 /**
@@ -25,6 +25,7 @@ const ProfilePage = lazy(() => import('@/pages/ProfilePage'));
 const CompanyProfilePage = lazy(() => import('@/pages/company/CompanyProfilePage'));
 const BillBuilderPage = lazy(() => import('@/pages/company/BillBuilderPage'));
 const BillsPage = lazy(() => import('@/pages/company/BillsPage'));
+const ZatcaPage = lazy(() => import('@/pages/company/ZatcaPage'));
 const SettingsPage = lazy(() => import('@/pages/SettingsPage'));
 const AuditPage = lazy(() => import('@/pages/AuditPage'));
 const DevicesPage = lazy(() => import('@/pages/devices/DevicesPage'));
@@ -56,7 +57,6 @@ const UsersPage = lazy(() => import('@/pages/access/UsersPage'));
 const UserFormPage = lazy(() => import('@/pages/access/UserFormPage'));
 const RolesPage = lazy(() => import('@/pages/access/RolesPage'));
 const RoleFormPage = lazy(() => import('@/pages/access/RoleFormPage'));
-const OverviewPage = lazy(() => import('@/pages/OverviewPage'));
 const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'));
 const DeviceApp = lazy(() => import('@/device/DeviceApp'));
 
@@ -99,7 +99,7 @@ export const router = createBrowserRouter([
         path: '/',
         element: <AppLayout />,
         children: [
-          { index: true, element: <Page><OverviewPage /></Page> },
+          { index: true, element: <LandingRedirect /> },
           { path: ROUTES.dashboard.slice(1), element: <Page><DashboardPage /></Page> },
           { path: ROUTES.pos.slice(1), element: <Page><PosPage /></Page> },
           { path: ROUTES.sales.slice(1), element: <Page><SalesPage /></Page> },
@@ -111,6 +111,7 @@ export const router = createBrowserRouter([
           { path: ROUTES.kitchen.slice(1), element: <Page><KitchenPage /></Page> },
           { path: ROUTES.profile.slice(1), element: <Page><ProfilePage /></Page> },
           { path: ROUTES.company.slice(1), element: <Page><CompanyProfilePage /></Page> },
+          { path: ROUTES.zatca.slice(1), element: <Page><ZatcaPage /></Page> },
           { path: 'bills', element: <Page><BillsPage /></Page> },
           { path: 'bills/new', element: <Page><BillBuilderPage mode="create" /></Page> },
           { path: 'bills/:id/edit', element: <Page><BillBuilderPage mode="edit" /></Page> },

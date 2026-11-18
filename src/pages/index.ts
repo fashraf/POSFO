@@ -3,7 +3,6 @@ export { default as CustomersPage } from './CustomersPage';
 export { default as DashboardPage } from './DashboardPage';
 export { default as InventoryPage } from './InventoryPage';
 export { default as NotFoundPage } from './NotFoundPage';
-export { default as OverviewPage } from './OverviewPage';
 export { default as PosPage } from './PosPage';
 export { default as SalesPage } from './SalesPage';
 export { default as VendorsPage } from './VendorsPage';

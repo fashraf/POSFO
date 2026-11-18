@@ -6,6 +6,7 @@ import type { BillTemplate, CompanyProfile } from '@/types/company';
 import { VAT_RATE } from '@/types/sales';
 import type { PaymentMethod } from '@/types/sales';
 import { SIMPLIFIED_TAX_INVOICE_TITLE, withTaxInvoiceFields } from '@/types/printing';
+import { ZatcaQr } from './ZatcaQr';
 
 export interface ReceiptLine {
   key: string;
@@ -52,6 +53,8 @@ export interface ReceiptProps {
   totals?: ReceiptTotals;
   payments?: ReceiptPayment[];
   changeH?: number;
+  /** The sale's ZATCA QR payload (base64 TLV), from the server. */
+  zatcaQr?: string | null;
   /**
    * `preview` draws the paper on screen with its shadow; `print` is the bare
    * receipt, full width of the paper it lands on.
@@ -90,6 +93,7 @@ export function Receipt({
   totals,
   payments,
   changeH,
+  zatcaQr,
   variant = 'preview',
   className,
 }: ReceiptProps) {
@@ -322,10 +326,16 @@ export function Receipt({
         </>
       )}
 
-      {/* ZATCA QR — on the preview only, as a placeholder. The real payload is
-          a signed TLV string the backend has to produce; printing a fake one
-          on a customer's receipt would be worse than printing none. */}
-      {template.showZatcaQr && isTaxInvoice && variant === 'preview' && (
+      {/* ZATCA QR. The payload is the server's (sales.Sale.ZatcaQrPayload,
+          migration 022); the template builder's preview, which has no sale,
+          shows a placeholder. A made-up payload is never printed: a fake QR
+          on a customer's receipt would be worse than none. */}
+      {template.showZatcaQr && isTaxInvoice && zatcaQr && (
+        <div className="mt-3 flex justify-center">
+          <ZatcaQr payload={zatcaQr} />
+        </div>
+      )}
+      {template.showZatcaQr && isTaxInvoice && !zatcaQr && variant === 'preview' && (
         <div className="mt-3 flex flex-col items-center gap-1">
           <div className="flex h-24 w-24 items-center justify-center rounded-sm bg-black/5">
             <QrCode className="h-16 w-16 opacity-60" />

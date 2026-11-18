@@ -15,6 +15,7 @@ import {
   type Direction,
   type Language,
 } from './config';
+import { setApiLanguage } from '@/services/apiClient';
 import { ar } from './locales/ar';
 import { en, type Dictionary } from './locales/en';
 
@@ -84,6 +85,11 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const [language, setLanguageState] = useState<Language>(readStoredLanguage);
 
   const direction = directionFor(language);
+
+  /* API refusals carry both languages; the client picks one by this. Set
+     during render, not in an effect, because children's effects (their first
+     requests) run before this provider's. */
+  setApiLanguage(language);
 
   useEffect(() => {
     const root = document.documentElement;

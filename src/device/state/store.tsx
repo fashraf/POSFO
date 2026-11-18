@@ -146,6 +146,14 @@ function writeJson(key: string, value: unknown): void {
   }
 }
 
+/* The unpaid cart, between app launches. */
+const cartKeyOf = (userId: string, branchId: string | null) => `nz-device-cart:${userId}:${branchId ?? '-'}`;
+const CART_KEEP_MS = 12 * 60 * 60 * 1000;
+interface SavedCart {
+  at: number;
+  lines: DeviceLine[];
+}
+
 /* Orders queued by an earlier version carry no sync state: they are pending. */
 const loadQueue = (key: string): DeviceOrder[] =>
   readJson<DeviceOrder[]>(key, []).map((o) => ({
@@ -289,10 +297,43 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
 
   /*──────────────────────────────────────────────────────────── cart ──*/
 
-  /* The cart deliberately does not persist: a half-finished order from
-     yesterday appearing on this morning's till is worse than losing one that
-     was abandoned anyway. */
+  /*
+   * The unpaid cart is kept on the device, so leaving the app (Android Back,
+   * a call, the system closing it) does not lose the customer's order. Per
+   * cashier and branch. A cart left alone for CART_KEEP_MS is dropped: a
+   * half-finished order from yesterday appearing on this morning's till is
+   * worse than losing one that was abandoned anyway. Separate from the queue
+   * of paid orders, which is never dropped.
+   */
   const [lines, setLines] = useState<DeviceLine[]>([]);
+  const cartKey = cartKeyOf(userId, branchId);
+  const cartLoaded = useRef<string | null>(null);
+  const cartJustRead = useRef(false);
+  useEffect(() => {
+    if (!userId) return;
+    const saved = readJson<SavedCart | null>(cartKey, null);
+    const fresh = saved && Array.isArray(saved.lines) && Date.now() - saved.at < CART_KEEP_MS;
+    setLines(fresh ? saved.lines : []);
+    cartLoaded.current = cartKey;
+    cartJustRead.current = true;
+  }, [cartKey, userId]);
+  useEffect(() => {
+    /* Not before this cashier's cart was read, nor in the same pass as the
+       read (lines still hold the previous cart then): either would overwrite it. */
+    if (cartLoaded.current !== cartKey) return;
+    if (cartJustRead.current) {
+      cartJustRead.current = false;
+      return;
+    }
+    if (lines.length > 0) writeJson(cartKey, { at: Date.now(), lines } satisfies SavedCart);
+    else {
+      try {
+        localStorage.removeItem(cartKey);
+      } catch {
+        /* Storage refused: nothing kept, nothing to remove. */
+      }
+    }
+  }, [lines, cartKey]);
 
   const stockOf = useCallback(
     (id: string) => items.find((item) => item.id === id)?.stock ?? null,

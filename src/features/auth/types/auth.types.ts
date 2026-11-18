@@ -70,4 +70,7 @@ export interface RegistrationDraft {
   owner: RegistrationOwner;
   business: RegistrationBusiness;
   tax: RegistrationTax;
+  /** The Terms of Use and Privacy Policy, ticked on the review step. */
+  acceptedTerms: boolean;
+  termsVersion: string;
 }
