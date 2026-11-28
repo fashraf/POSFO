@@ -35,6 +35,10 @@ export interface ZatcaStep {
   step: string;
   outcome: 'response' | 'timeout' | 'network';
   status: number | null;
+  /* ZATCA's reasons, when it refuses: strings or { code, message }. */
+  errors?: (string | { code?: string; message?: string })[] | null;
+  message?: string;
+  code?: string;
   validationResults?: {
     status?: string;
     errorMessages?: { code?: string; message?: string }[];
@@ -68,5 +72,10 @@ export const zatcaService = {
 
   renew(branchId: string, otp: string) {
     return api.post<ZatcaOnboardingResult>('/api/zatca/renewal', { branchId, otp });
+  },
+
+  /** Stops signing at the branch; returns how many of its documents ZATCA has not yet accepted. */
+  offboard(branchId: string) {
+    return api.post<{ branchId: string; status: 'retired'; unreported: number }>('/api/zatca/offboarding', { branchId });
   },
 };

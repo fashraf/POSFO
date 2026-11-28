@@ -5,6 +5,7 @@ import {
   Alert,
   Badge,
   Button,
+  ConfirmModal,
   FormField,
   Input,
   Modal,
@@ -49,6 +50,24 @@ export default function ZatcaPage() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ZatcaOnboardingResult | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  /* The branch the owner is about to off-board, while they confirm. */
+  const [leaving, setLeaving] = useState<ZatcaUnit | null>(null);
+  const [leavingBusy, setLeavingBusy] = useState(false);
+
+  const offboard = async () => {
+    if (!leaving) return;
+    setLeavingBusy(true);
+    const outcome = await safeCall(() => zatcaService.offboard(leaving.branchId));
+    setLeavingBusy(false);
+    if (!outcome.ok) {
+      toast.error(t('zatcaPage.offboard.failed'), outcome.error.message);
+      return;
+    }
+    toast.success(t('zatcaPage.offboard.done', { branch: branchName(leaving) }));
+    setLeaving(null);
+    void load();
+  };
+
   /* This branch's own blockers, checked as its dialog opens. */
   const [blockers, setBlockers] = useState<ZatcaProblem[]>([]);
 
@@ -99,6 +118,10 @@ export default function ZatcaPage() {
         return t('zatcaPage.errors.fateUnknown');
       case 'zatca_unreachable':
         return t('zatcaPage.errors.unreachable');
+      case 'activation_failed':
+        return t('zatcaPage.errors.activation');
+      case 'request_rejected':
+        return t('zatcaPage.errors.request');
       default:
         return r.errorCode?.startsWith('zatca_')
           ? t('zatcaPage.errors.refused', { status: r.errorCode.slice(6) })
@@ -191,6 +214,8 @@ export default function ZatcaPage() {
                     <Badge tone="success" dot>
                       {t('zatcaPage.status.active')} · {t(`zatcaPage.env.${unit.environment as 'core'}`)}
                     </Badge>
+                  ) : unit.status === 'retired' ? (
+                    <Badge tone="warning">{t('zatcaPage.status.retired')}</Badge>
                   ) : unit.environment === 'test' ? (
                     <Badge tone="info">{t('zatcaPage.status.test')}</Badge>
                   ) : (
@@ -214,10 +239,17 @@ export default function ZatcaPage() {
                   )}
                 </TableCell>
                 <TableCell className="text-end">
-                  {onboarded(unit) ? (
-                    <Button size="sm" variant="outline" onClick={() => open('renew', unit)}>
-                      {t('zatcaPage.renew')}
-                    </Button>
+                  {unit.status === 'active' ? (
+                    <div className="flex justify-end gap-2">
+                      {onboarded(unit) && (
+                        <Button size="sm" variant="outline" onClick={() => open('renew', unit)}>
+                          {t('zatcaPage.renew')}
+                        </Button>
+                      )}
+                      <Button size="sm" variant="ghost" onClick={() => setLeaving(unit)}>
+                        {t('zatcaPage.offboard.action')}
+                      </Button>
+                    </div>
                   ) : (
                     <Button
                       size="sm"
@@ -234,6 +266,26 @@ export default function ZatcaPage() {
           </TableBody>
         </Table>
       )}
+
+      <ConfirmModal
+        open={leaving !== null}
+        variant="danger"
+        loading={leavingBusy}
+        title={leaving ? t('zatcaPage.offboard.title', { branch: branchName(leaving) }) : ''}
+        description={t('zatcaPage.offboard.description')}
+        confirmLabel={t('zatcaPage.offboard.action')}
+        onConfirm={() => void offboard()}
+        onCancel={() => !leavingBusy && setLeaving(null)}
+      >
+        <ul className="list-disc space-y-1 ps-5 text-sm text-ink-600">
+          <li>{t('zatcaPage.offboard.kept')}</li>
+          {leaving && leaving.pending > 0 && (
+            <li className="font-medium text-warning-700">{t('zatcaPage.offboard.pending', { count: leaving.pending })}</li>
+          )}
+          <li>{t('zatcaPage.offboard.revoke')}</li>
+          <li>{t('zatcaPage.offboard.again')}</li>
+        </ul>
+      </ConfirmModal>
 
       <Modal
         open={dialog !== null}
@@ -287,6 +339,13 @@ export default function ZatcaPage() {
                     <span>
                       <span className="font-medium">{step.step}</span>{' '}
                       <span className="numeric text-ink-500">{step.status ?? step.outcome}</span>
+                      {[...(step.errors ?? []), ...(step.message ? [{ code: step.code, message: step.message }] : [])].map(
+                        (e, i) => (
+                          <span key={`error-${i}`} className="block text-danger-700" dir="ltr">
+                            {typeof e === 'string' ? e : [e.code, e.message].filter(Boolean).join(': ')}
+                          </span>
+                        ),
+                      )}
                       {step.validationResults?.errorMessages?.map((m) => (
                         <span key={`${m.code}-${m.message}`} className="block text-danger-700">
                           {m.code}: {m.message}
